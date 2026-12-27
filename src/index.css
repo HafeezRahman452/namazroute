@@ -1,0 +1,330 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overscroll-behavior: none;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+
+  .safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle Islamic Geometric Pattern for Splash & Headers */
+.islamic-pattern-bg {
+  background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.14) 1px, transparent 0),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.04) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.04) 75%);
+  background-size: 24px 24px, 32px 32px;
+}
+
+.font-arabic-calligraphy {
+  font-family: 'Amiri', 'Traditional Arabic', 'Scheherazade New', serif;
+}
+
+.font-display-serif {
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+}
+
+/* Luxury Islamic 8-Point Star & Circle Geometric Tile for Bismillah Splash */
+.bismillah-splash-pattern {
+  background-color: #063829;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(16, 108, 78, 0.42) 0%, rgba(5, 48, 35, 0.85) 68%, rgba(3, 33, 24, 0.98) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='88' height='88' viewBox='0 0 88 88'%3E%3Cg fill='none' stroke='%23d4af37' stroke-opacity='0.14' stroke-width='0.9'%3E%3Crect x='22' y='22' width='44' height='44'/%3E%3Crect x='22' y='22' width='44' height='44' transform='rotate(45 44 44)'/%3E%3Ccircle cx='44' cy='44' r='9'/%3E%3Ccircle cx='0' cy='44' r='11'/%3E%3Ccircle cx='88' cy='44' r='11'/%3E%3Ccircle cx='44' cy='0' r='11'/%3E%3Ccircle cx='44' cy='88' r='11'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: cover, 88px 88px;
+}
+
+@keyframes bismillah-rtl-reveal {
+  0% {
+    clip-path: inset(0 0 0 100%);
+    opacity: 0.25;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    clip-path: inset(0 0 0 0%);
+    opacity: 1;
+  }
+}
+
+.animate-bismillah-rtl {
+  animation: bismillah-rtl-reveal 2.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes splash-soft-fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-splash-fade {
+  animation: splash-soft-fade-up 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bismillah-rtl,
+  .animate-splash-fade {
+    animation: none;
+    clip-path: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Custom Leaflet controls & marker styling */
+.leaflet-container {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #e2e8f0;
+  z-index: 0;
+}
+
+.dark .leaflet-container {
+  background: #0f172a;
+}
+
+.leaflet-control-attribution {
+  font-size: 10px !important;
+  background: rgba(255, 255, 255, 0.8) !important;
+  backdrop-filter: blur(4px);
+  color: #475569 !important;
+  border-top-left-radius: 8px;
+}
+
+.leaflet-control-zoom {
+  border: none !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12) !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+
+.leaflet-control-zoom a {
+  width: 36px !important;
+  height: 36px !important;
+  line-height: 36px !important;
+  color: #1e293b !important;
+  background: rgba(255, 255, 255, 0.95) !important;
+  border-bottom-color: #e2e8f0 !important;
+  font-weight: 600 !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background: #f1f5f9 !important;
+  color: #059669 !important;
+}
+
+/* Live GPS Blue Pulsing Marker */
+.nr-user-marker {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nr-user-pulse {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.28);
+  animation: nr-gps-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.nr-user-core {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.55);
+  z-index: 2;
+}
+
+.nr-user-heading {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 8px solid #1d4ed8;
+  transform: translateX(-50%);
+  z-index: 1;
+}
+
+@keyframes nr-gps-pulse {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+/* 4-Color Custom Masjid Jamaat Status Pins (Green=Now, Orange=Soon, Blue=Upcoming, Grey=Passed/Unverified) */
+.nr-masjid-pin-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateY(-4px);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+}
+
+.nr-masjid-pin-wrap:hover {
+  transform: translateY(-7px) scale(1.04);
+}
+
+.nr-masjid-pin-wrap.is-selected {
+  transform: translateY(-8px) scale(1.1);
+}
+
+.nr-masjid-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: #ffffff;
+  background: #2563eb; /* Blue default: Upcoming Jamaat */
+  border: 2px solid #ffffff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
+}
+
+.nr-masjid-pin-tip {
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 7px solid #2563eb;
+  margin-top: -1px;
+  filter: drop-shadow(0 2px 2px rgba(15, 23, 42, 0.16));
+}
+
+/* Green: Jamaat Happening Now */
+.nr-masjid-pin-wrap.status-now .nr-masjid-pin-badge {
+  background: #059669;
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.3), 0 8px 18px rgba(5, 150, 105, 0.35);
+}
+.nr-masjid-pin-wrap.status-now .nr-masjid-pin-tip {
+  border-top-color: #059669;
+}
+
+/* Orange: Starting Soon */
+.nr-masjid-pin-wrap.status-soon .nr-masjid-pin-badge {
+  background: #ea580c;
+}
+.nr-masjid-pin-wrap.status-soon .nr-masjid-pin-tip {
+  border-top-color: #ea580c;
+}
+
+/* Blue: Upcoming Jamaat */
+.nr-masjid-pin-wrap.status-upcoming .nr-masjid-pin-badge {
+  background: #2563eb;
+}
+.nr-masjid-pin-wrap.status-upcoming .nr-masjid-pin-tip {
+  border-top-color: #2563eb;
+}
+
+/* Grey: Passed / Timing Not Available */
+.nr-masjid-pin-wrap.status-passed .nr-masjid-pin-badge,
+.nr-masjid-pin-wrap.status-unavailable .nr-masjid-pin-badge {
+  background: #64748b;
+  opacity: 0.92;
+}
+.nr-masjid-pin-wrap.status-passed .nr-masjid-pin-tip,
+.nr-masjid-pin-wrap.status-unavailable .nr-masjid-pin-tip {
+  border-top-color: #64748b;
+}
+
+.nr-masjid-pin-wrap.is-selected .nr-masjid-pin-badge {
+  border-color: #fef08a;
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.35), 0 10px 24px rgba(15, 23, 42, 0.32);
+}
+
+/* Range slider crisp emerald styling */
+input[type='range'].nr-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].nr-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #cbd5e1;
+}
+
+.dark input[type='range'].nr-slider::-webkit-slider-runnable-track {
+  background: #334155;
+}
+
+input[type='range'].nr-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #059669;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 6px rgba(5, 150, 105, 0.45);
+  margin-top: -6px;
+}
+
+input[type='range'].nr-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #cbd5e1;
+}
+
+input[type='range'].nr-slider::-moz-range-thumb {
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #059669;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 6px rgba(5, 150, 105, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nr-user-pulse {
+    animation: none;
+  }
+}

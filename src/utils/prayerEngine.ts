@@ -1,0 +1,245 @@
+import { JamaatStatusInfo, PrayerName } from '../types/masjid';
+import { calculateLocationSolarTimes } from './solarIftar';
+import { timeToMinutes } from './time';
+
+export interface CalculatedPrayerWindow {
+  prayer: PrayerName;
+  startTime: string; // 24h "HH:MM"
+  endTime: string;   // 24h "HH:MM"
+  methodNote: string;
+}
+
+/**
+ * GPS-accurate local prayer timetable computed from exact astronomical solar position
+ * for the user's latitude and longitude.
+ * Strictly distinct from mosque-specific Jamaat timings!
+ */
+export function getCalculatedIndiaTimetable(lat: number, lng = 78.4867): CalculatedPrayerWindow[] {
+  const solar = calculateLocationSolarTimes(lat, lng, new Date());
+
+  return [
+    {
+      prayer: 'Fajr',
+      startTime: solar.fajr,
+      endTime: solar.sunrise,
+      methodNote: 'GPS Solar Fajr start to Sunrise',
+    },
+    {
+      prayer: 'Zohar',
+      startTime: solar.zohar,
+      endTime: solar.asr,
+      methodNote: 'GPS Solar Zawal end to Asr start',
+    },
+    {
+      prayer: 'Asr',
+      startTime: solar.asr,
+      endTime: solar.maghrib,
+      methodNote: 'GPS Solar Asr start to Sunset',
+    },
+    {
+      prayer: 'Maghrib',
+      startTime: solar.maghrib,
+      endTime: solar.isha,
+      methodNote: 'GPS Solar Sunset (Iftar) to Twilight end',
+    },
+    {
+      prayer: 'Isha',
+      startTime: solar.isha,
+      endTime: '23:59',
+      methodNote: 'GPS Solar Isha start to Midnight',
+    },
+  ];
+}
+
+/**
+ * Detects the currently active prayer strictly from the calculated local prayer timetable.
+ */
+export function detectCurrentActivePrayer(
+  currentTime24: string,
+  timetable: CalculatedPrayerWindow[]
+): {
+  prayer: PrayerName;
+  window: CalculatedPrayerWindow;
+  statusText: string;
+  isFridayJumuahWindow: boolean;
+} {
+  const nowMin = timeToMinutes(currentTime24);
+  const isFriday = new Date().getDay() === 5;
+
+  for (const w of timetable) {
+    const start = timeToMinutes(w.startTime);
+    const end = timeToMinutes(w.endTime);
+    if (nowMin >= start && nowMin <= end) {
+      const isFridayJumuahWindow = isFriday && w.prayer === 'Zohar';
+      return {
+        prayer: w.prayer,
+        window: w,
+        statusText: isFridayJumuahWindow
+          ? "Jumu'ah / Zohar Time Active"
+          : `${w.prayer} Time Active`,
+        isFridayJumuahWindow,
+      };
+    }
+  }
+
+  const zohar = timetable.find((t) => t.prayer === 'Zohar') ?? timetable[1];
+  const fajr = timetable[0];
+  const isha = timetable[4];
+
+  if (nowMin < timeToMinutes(fajr.startTime)) {
+    return {
+      prayer: 'Isha',
+      window: isha,
+      statusText: 'Late Night / Pre-Fajr',
+      isFridayJumuahWindow: false,
+    };
+  }
+
+  return {
+    prayer: 'Zohar',
+    window: zohar,
+    statusText: isFriday ? "Jumu'ah / Zohar Window" : 'Dhuha / Zohar Window',
+    isFridayJumuahWindow: isFriday,
+  };
+}
+
+/**
+ * Computes the upcoming Next Prayer and its start time for the Home Screen summary.
+ */
+export function getNextPrayerInfo(
+  currentTime24: string,
+  timetable: CalculatedPrayerWindow[]
+): { prayer: PrayerName; startTime: string; minutesRemaining: number } {
+  const nowMin = timeToMinutes(currentTime24);
+  for (const w of timetable) {
+    const startMin = timeToMinutes(w.startTime);
+    if (startMin > nowMin) {
+      return {
+        prayer: w.prayer,
+        startTime: w.startTime,
+        minutesRemaining: startMin - nowMin,
+      };
+    }
+  }
+  const fajr = timetable[0];
+  const minsUntilMidnight = 1440 - nowMin;
+  return {
+    prayer: fajr.prayer,
+    startTime: fajr.startTime,
+    minutesRemaining: minsUntilMidnight + timeToMinutes(fajr.startTime),
+  };
+}
+
+/**
+ * Evaluates a single mosque's exact Jamaat status using its verified Jamaat time and configurable durations.
+ * Strictly returns the 5 spec labels:
+ * - Jamaat Happening Now
+ * - Starting Soon
+ * - Upcoming Jamaat
+ * - Jamaat Time Passed
+ * - Timing Not Available
+ */
+export function evaluateMosqueJamaatStatus(
+  currentTime24: string,
+  jamaatTime24: string | null,
+  driveEtaMin: number,
+  startingSoonWindowMin = 15,
+  jamaatDurationMin = 10
+): JamaatStatusInfo {
+  if (!jamaatTime24) {
+    return {
+      code: 'unavailable',
+      label: 'Timing Not Available',
+      detail: 'Unverified mosque — tap to submit timing',
+      minutesDelta: null,
+      canReachBeforeFinish: false,
+    };
+  }
+
+  const nowMin = timeToMinutes(currentTime24);
+  const jamaatMin = timeToMinutes(jamaatTime24);
+  const diffFromNow = jamaatMin - nowMin; // positive = in future, negative = started ago
+  const arrivalMin = nowMin + driveEtaMin;
+  const jamaatEndMin = jamaatMin + jamaatDurationMin;
+  const canReachBeforeFinish = arrivalMin <= jamaatEndMin - 1;
+
+  // Happening now: started 0..jamaatDurationMin ago, or starting within 2 mins
+  if (diffFromNow <= 2 && diffFromNow >= -jamaatDurationMin) {
+    return {
+      code: 'happening_now',
+      label: 'Jamaat Happening Now',
+      detail:
+        diffFromNow > 0
+          ? `Starting in ${diffFromNow} min`
+          : diffFromNow === 0
+          ? 'Standing now'
+          : `Started ${Math.abs(diffFromNow)} min ago`,
+      minutesDelta: diffFromNow,
+      canReachBeforeFinish,
+    };
+  }
+
+  // Passed
+  if (diffFromNow < -jamaatDurationMin) {
+    return {
+      code: 'passed',
+      label: 'Jamaat Time Passed',
+      detail: `Ended ${Math.abs(diffFromNow + jamaatDurationMin)} min ago`,
+      minutesDelta: diffFromNow,
+      canReachBeforeFinish: false,
+    };
+  }
+
+  // Starting Soon (within configurable window, e.g. 3..15 min)
+  if (diffFromNow <= startingSoonWindowMin) {
+    const spareAfterDrive = jamaatMin - arrivalMin;
+    return {
+      code: 'starting_soon',
+      label: 'Starting Soon',
+      detail:
+        spareAfterDrive >= 0
+          ? `In ${diffFromNow} min · Reach ${spareAfterDrive} min early`
+          : `In ${diffFromNow} min · Tight drive (${driveEtaMin} min)`,
+      minutesDelta: diffFromNow,
+      canReachBeforeFinish,
+    };
+  }
+
+  // Upcoming Jamaat
+  const spareAfterDrive = jamaatMin - arrivalMin;
+  return {
+    code: 'upcoming',
+    label: 'Upcoming Jamaat',
+    detail: `In ${diffFromNow} min · ${Math.max(0, spareAfterDrive)} min to spare`,
+    minutesDelta: diffFromNow,
+    canReachBeforeFinish,
+  };
+}
+
+export function getFormattedDates(): { gregorian: string; hijri: string } {
+  const now = new Date();
+  const gregorian = new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(now);
+
+  let hijri = '';
+  try {
+    hijri = new Intl.DateTimeFormat('en-TN-u-ca-islamic', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(now);
+  } catch {
+    hijri = 'Islamic Hijri Calendar';
+  }
+
+  return { gregorian, hijri };
+}
+
+export function getCurrentLocalTime24(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}

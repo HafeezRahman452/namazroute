@@ -1,0 +1,6 @@
+{
+  "name": "NamazRoute",
+  "description": "Mobile-first PWA for travelers to find nearby masjids with exact Azaan and Jamaat timings, dynamic 2km city radius, and highway next-masjid alerts.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
