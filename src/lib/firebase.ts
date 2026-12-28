@@ -5,8 +5,26 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.addScope('email');
+googleAuthProvider.addScope('profile');
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
+export const signInWithGoogle = async () => {
+  await auth.authStateReady();
+  const popupPromise = signInWithPopup(auth, googleAuthProvider);
+  let timeoutId: number | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => {
+      reject(new Error('auth/popup-timeout'));
+    }, 15000);
+  });
+  try {
+    return await Promise.race([popupPromise, timeoutPromise]);
+  } finally {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+  }
+};
+
 export const logOut = () => {
   clearSessionToken();
   return signOut(auth);

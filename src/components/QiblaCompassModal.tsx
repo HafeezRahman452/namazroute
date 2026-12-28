@@ -4,12 +4,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   Compass,
-  Globe,
   LocateFixed,
   Map as MapIcon,
-  Navigation,
   RotateCw,
-  Search,
   X,
 } from 'lucide-react';
 import {
@@ -17,7 +14,6 @@ import {
   getDestinationPoint,
   getShortestAngleDelta,
   normalizeDegrees,
-  WORLD_QIBLA_PRESETS,
 } from '../utils/qibla';
 
 interface QiblaCompassModalProps {
@@ -31,15 +27,7 @@ interface QiblaLocation {
   lat: number;
   lng: number;
   label: string;
-  source: 'gps' | 'current' | 'world';
-}
-
-interface WorldPlaceResult {
-  displayName: string;
-  area: string;
-  country: string;
-  lat: number;
-  lng: number;
+  isLiveGps: boolean;
 }
 
 function getScreenOrientationAngle(): number {
@@ -68,27 +56,17 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     lat: initialLat,
     lng: initialLng,
     label: initialLabel,
-    source: 'current',
+    isLiveGps: false,
   });
   const [viewMode, setViewMode] = useState<'compass' | 'map'>('compass');
-  const [showCityPicker, setShowCityPicker] = useState(false);
-
-  // Live GPS detection state
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
 
-  // Worldwide city search
-  const [cityQuery, setCityQuery] = useState('');
-  const [searchingCity, setSearchingCity] = useState(false);
-  const [cityResults, setCityResults] = useState<WorldPlaceResult[]>([]);
-
-  // Live compass sensor state
+  // Live phone compass sensor state
   const [sensorStatus, setSensorStatus] = useState<
     'idle' | 'needs_ios_permission' | 'active' | 'denied' | 'unavailable'
   >(() => (supportsIosPermissionRequest() ? 'needs_ios_permission' : 'idle'));
   const [deviceHeading, setDeviceHeading] = useState<number>(0);
   const [smoothDialHeading, setSmoothDialHeading] = useState<number>(0);
-  const [manualHeading, setManualHeading] = useState<number>(0);
 
   const smoothHeadingRef = useRef<number>(0);
   const sensorHeardRef = useRef<boolean>(false);
@@ -103,15 +81,48 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     [location.lat, location.lng]
   );
 
-  // Active heading: live magnetometer when available, else manual test heading
   const isLiveSensor = sensorStatus === 'active';
-  const activeHeading = isLiveSensor ? deviceHeading : manualHeading;
-  const dialRotationDeg = isLiveSensor ? -smoothDialHeading : -manualHeading;
-  const angleDelta = getShortestAngleDelta(activeHeading, qibla.bearingDeg);
+  // When live compass sensor is active, rotate dial smoothly with device heading.
+  // When no magnetometer is present (e.g. desktop), lock North (0°) cleanly to the top so the golden Kaaba needle points directly to the exact Qibla direction automatically!
+  const dialRotationDeg = isLiveSensor ? -smoothDialHeading : 0;
+  const angleDelta = isLiveSensor ? getShortestAngleDelta(deviceHeading, qibla.bearingDeg) : 0;
   const absDelta = Math.abs(Math.round(angleDelta));
-  const isAligned = qibla.isAtKaaba || absDelta <= 5;
+  const isAligned = qibla.isAtKaaba || (isLiveSensor && absDelta <= 5);
 
-  // Gentle haptic buzz on mobile when user aligns with the Holy Kaaba
+  // Automatic live GPS detection as soon as Qibla opens (zero manual selection required!)
+  const detectLiveGps = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    setGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        let label = `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
+        try {
+          const r = await fetch(`/api/geocode/reverse?lat=${lat}&lng=${lng}`);
+          if (r.ok) {
+            const d = (await r.json()) as { area?: string; city?: string };
+            const parts = [d.area, d.city].filter(Boolean);
+            if (parts.length > 0) label = parts.join(', ');
+          }
+        } catch {
+          // Coordinates fallback is fine
+        }
+        setLocation({ lat, lng, label, isLiveGps: true });
+        setGpsLoading(false);
+      },
+      () => {
+        setGpsLoading(false);
+      },
+      { enableHighAccuracy: true, timeout: 7000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    detectLiveGps();
+  }, [detectLiveGps]);
+
+  // Gentle haptic buzz on mobile when phone faces exact Qibla
   useEffect(() => {
     if (isLiveSensor && isAligned && !lastAlignedRef.current) {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -125,11 +136,12 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     const iosEvent = event as DeviceOrientationEvent & { webkitCompassHeading?: number };
     let trueHeading: number | null = null;
 
-    if (typeof iosEvent.webkitCompassHeading === 'number' && !Number.isNaN(iosEvent.webkitCompassHeading)) {
-      // iOS Safari provides true north clockwise heading directly (0 = N, 90 = E, 180 = S, 270 = W)
+    if (
+      typeof iosEvent.webkitCompassHeading === 'number' &&
+      !Number.isNaN(iosEvent.webkitCompassHeading)
+    ) {
       trueHeading = normalizeDegrees(iosEvent.webkitCompassHeading);
     } else if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
-      // Android Chrome: alpha is counter-clockwise from north; convert to clockwise + screen rotation
       const screenAngle = getScreenOrientationAngle();
       trueHeading = normalizeDegrees(360 - event.alpha + screenAngle);
     }
@@ -140,7 +152,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     setSensorStatus('active');
     setDeviceHeading(trueHeading);
 
-    // Unwrapped smooth interpolation so crossing 359 <-> 0 never spins 360 degrees
     const prev = smoothHeadingRef.current;
     const step = getShortestAngleDelta(normalizeDegrees(prev), trueHeading);
     const nextSmooth = prev + step * 0.35;
@@ -159,7 +170,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
       removeEventListener: (
         type: string,
         listener: EventListener,
-        options?: boolean | EventListenerOptions
+        options?: boolean | AddEventListenerOptions
       ) => void;
     };
 
@@ -178,7 +189,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
       if (!sensorHeardRef.current) {
         setSensorStatus((prev) => (prev === 'active' ? prev : 'unavailable'));
       }
-    }, 1400);
+    }, 1200);
 
     return () => {
       window.clearTimeout(detectTimer);
@@ -187,7 +198,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     };
   }, [handleOrientationReading]);
 
-  // Auto-start compass sensor on Android/supported devices
   useEffect(() => {
     if (supportsIosPermissionRequest()) {
       setSensorStatus('needs_ios_permission');
@@ -200,7 +210,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     return attachSensorListeners();
   }, [attachSensorListeners]);
 
-  // iOS Safari explicit permission button handler
   const handleRequestIosCompass = async () => {
     try {
       const reqPerm = (
@@ -220,58 +229,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     }
   };
 
-  // Detect live GPS anywhere in the world
-  const handleDetectMyGps = () => {
-    setGpsNotice(null);
-    if (!navigator.geolocation) {
-      setGpsNotice('GPS is unavailable on this browser. Choose any city below.');
-      return;
-    }
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        let label = `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
-        try {
-          const r = await fetch(`/api/geocode/reverse?lat=${lat}&lng=${lng}`);
-          if (r.ok) {
-            const d = (await r.json()) as { area?: string; city?: string };
-            const parts = [d.area, d.city].filter(Boolean);
-            if (parts.length > 0) label = parts.join(', ');
-          }
-        } catch {
-          // Coordinates fallback is fine
-        }
-        setLocation({ lat, lng, label, source: 'gps' });
-        setGpsLoading(false);
-        setShowCityPicker(false);
-      },
-      () => {
-        setGpsLoading(false);
-        setGpsNotice('Location permission denied. Enable GPS or search your city.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
-  };
-
-  // Search ANY city or town worldwide
-  const handleWorldCitySearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (cityQuery.trim().length < 2) return;
-    setSearchingCity(true);
-    try {
-      const r = await fetch(`/api/geocode/search?q=${encodeURIComponent(cityQuery.trim())}`);
-      if (r.ok) {
-        const data = (await r.json()) as { places?: WorldPlaceResult[] };
-        setCityResults(data.places ?? []);
-      }
-    } finally {
-      setSearchingCity(false);
-    }
-  };
-
-  // Street-level Qibla Map Line (100% indoor-proof visual alignment)
+  // Street-level Qibla Map Line (automatic from live GPS)
   useEffect(() => {
     if (viewMode !== 'map' || !mapContainerRef.current) return;
 
@@ -288,7 +246,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
       attribution: '&copy; OpenStreetMap',
     }).addTo(map);
 
-    // User location marker
     const userIcon = L.divIcon({
       className: '',
       iconSize: [28, 28],
@@ -301,7 +258,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
     L.marker([location.lat, location.lng], { icon: userIcon }).addTo(map);
 
     if (!qibla.isAtKaaba) {
-      // Geodesic points along the exact Qibla bearing
       const rayPoints: L.LatLngExpression[] = [
         [location.lat, location.lng],
         ...[0.15, 0.5, 2, 10, 50].map((distKm) => {
@@ -310,7 +266,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
         }),
       ];
 
-      // Subtle outer glow line + crisp gold-emerald Qibla ray
       L.polyline(rayPoints, {
         color: '#065f46',
         weight: 7,
@@ -323,7 +278,6 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
         dashArray: '10 6',
       }).addTo(map);
 
-      // Kaaba directional marker 140m ahead along Qibla ray
       const badgePt = getDestinationPoint(location.lat, location.lng, qibla.bearingDeg, 0.14);
       const kaabaIcon = L.divIcon({
         className: '',
@@ -351,9 +305,16 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
       map.remove();
       mapInstanceRef.current = null;
     };
-  }, [viewMode, location.lat, location.lng, qibla.bearingDeg, qibla.bearingRounded, qibla.cardinal, qibla.isAtKaaba]);
+  }, [
+    viewMode,
+    location.lat,
+    location.lng,
+    qibla.bearingDeg,
+    qibla.bearingRounded,
+    qibla.cardinal,
+    qibla.isAtKaaba,
+  ]);
 
-  // Degree tick marks around the dial (every 10 degrees)
   const degreeTicks = useMemo(() => Array.from({ length: 36 }, (_, i) => i * 10), []);
 
   return (
@@ -361,7 +322,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
       dir="ltr"
       role="dialog"
       aria-modal="true"
-      aria-label="Qibla Direction Finder"
+      aria-label="Qibla Direction"
       className="fixed inset-0 z-[1300] flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-xs sm:p-4"
     >
       <div className="flex max-h-[95dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
@@ -381,7 +342,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
                 Qibla Direction
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {location.label}
+                {gpsLoading ? 'Detecting exact GPS...' : location.label}
               </p>
             </div>
           </div>
@@ -389,26 +350,13 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={handleDetectMyGps}
+              onClick={detectLiveGps}
               disabled={gpsLoading}
-              title="Use live GPS location"
+              title="Refresh exact GPS location"
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-60 cursor-pointer whitespace-nowrap"
             >
               <LocateFixed className={`h-4 w-4 ${gpsLoading ? 'animate-spin' : ''}`} />
-              <span>{gpsLoading ? 'GPS...' : 'My GPS'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCityPicker((prev) => !prev)}
-              aria-label="Choose any city worldwide"
-              className={`inline-flex min-h-[40px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                showCityPicker
-                  ? 'border-emerald-500 bg-emerald-600 text-white'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Globe className="h-4 w-4" />
-              <span className="hidden xs:inline">World</span>
+              <span>{gpsLoading ? 'GPS...' : location.isLiveGps ? 'GPS Live' : 'Refresh GPS'}</span>
             </button>
             <button
               type="button"
@@ -421,99 +369,9 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
           </div>
         </div>
 
-        {/* SCROLLABLE BODY */}
+        {/* BODY */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {gpsNotice && (
-            <p className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-              {gpsNotice}
-            </p>
-          )}
-
-          {/* WORLDWIDE CITY PICKER (Expandable) */}
-          {showCityPicker && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/50 p-3.5 space-y-3">
-              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Search any city worldwide
-              </p>
-              <form onSubmit={handleWorldCitySearch} className="flex gap-2" autoComplete="off">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="search"
-                    name="world_city_qibla"
-                    autoComplete="off"
-                    value={cityQuery}
-                    onChange={(e) => setCityQuery(e.target.value)}
-                    placeholder="City or country (e.g. London, Dubai, Delhi)"
-                    className="h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={searchingCity}
-                  className="min-h-[40px] rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
-                >
-                  {searchingCity ? '...' : 'Find'}
-                </button>
-              </form>
-
-              {cityResults.length > 0 && (
-                <div className="divide-y divide-slate-200/70 dark:divide-slate-700 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                  {cityResults.map((p, idx) => (
-                    <button
-                      key={`${p.lat}-${p.lng}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        setLocation({
-                          lat: p.lat,
-                          lng: p.lng,
-                          label: p.country ? `${p.area}, ${p.country}` : p.area,
-                          source: 'world',
-                        });
-                        setCityResults([]);
-                        setCityQuery('');
-                        setShowCityPicker(false);
-                      }}
-                      className="flex min-h-[40px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
-                    >
-                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-                        {p.displayName}
-                      </span>
-                      <Navigation className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="grid grid-cols-3 gap-1.5">
-                {WORLD_QIBLA_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setLocation({
-                        lat: preset.lat,
-                        lng: preset.lng,
-                        label: `${preset.label}, ${preset.country}`,
-                        source: 'world',
-                      });
-                      setShowCityPicker(false);
-                    }}
-                    className="min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-left hover:border-emerald-400 cursor-pointer"
-                  >
-                    <p className="truncate text-[11px] font-bold text-slate-900 dark:text-white">
-                      {preset.label}
-                    </p>
-                    <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
-                      {preset.country}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* MODE SWITCH: Live Compass | Map Line to Makkah */}
+          {/* MODE SWITCH: Auto Compass | Street Map Qibla Line */}
           <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 dark:bg-slate-800 p-1">
             <button
               type="button"
@@ -525,7 +383,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
               }`}
             >
               <Compass className="h-4 w-4" />
-              <span>Live Compass</span>
+              <span>Qibla Compass</span>
             </button>
             <button
               type="button"
@@ -541,14 +399,15 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
             </button>
           </div>
 
-          {/* KEY QIBLA READOUT STRIP */}
+          {/* EXACT QIBLA READOUT */}
           <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 px-4 py-3">
             <div>
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Qibla Angle (True North)
+                Exact Qibla Angle
               </p>
               <p className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
-                {qibla.bearingRounded}° <span className="text-emerald-600 dark:text-emerald-400">{qibla.cardinal}</span>
+                {qibla.bearingRounded}°{' '}
+                <span className="text-emerald-600 dark:text-emerald-400">{qibla.cardinal}</span>
               </p>
             </div>
             <div className="text-right">
@@ -563,55 +422,57 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
 
           {viewMode === 'compass' ? (
             <div className="flex flex-col items-center">
-              {/* iOS Permission CTA */}
-              {sensorStatus === 'needs_ios_permission' && (
-                <button
-                  type="button"
-                  onClick={handleRequestIosCompass}
-                  className="mb-4 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 cursor-pointer"
-                >
-                  <Compass className="h-4.5 w-4.5" />
-                  <span>Tap to Start Live Phone Compass</span>
-                </button>
-              )}
-
-              {/* LIVE GUIDANCE STATUS */}
+              {/* AUTOMATIC EXACT DIRECTION BANNER */}
               <div
                 className={`mb-3 flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition-colors ${
-                  isAligned
-                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
+                  isAligned || !isLiveSensor
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
                     : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/70'
                 }`}
               >
-                {isAligned ? (
+                {qibla.isAtKaaba ? (
+                  <>
+                    <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
+                    <span>You are at Masjid al-Haram, Makkah!</span>
+                  </>
+                ) : isLiveSensor ? (
+                  isAligned ? (
+                    <>
+                      <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
+                      <span>Facing Qibla — Aligned with Makkah</span>
+                    </>
+                  ) : (
+                    <>
+                      <RotateCw
+                        className={`h-4 w-4 shrink-0 ${angleDelta < 0 ? '-scale-x-100' : ''}`}
+                      />
+                      <span>
+                        {angleDelta > 0 ? `Turn Right ${absDelta}°` : `Turn Left ${absDelta}°`}
+                      </span>
+                    </>
+                  )
+                ) : (
                   <>
                     <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
                     <span>
-                      {qibla.isAtKaaba ? 'You are at Masjid al-Haram, Makkah!' : 'Facing Qibla — Aligned with Makkah'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <RotateCw
-                      className={`h-4 w-4 shrink-0 ${angleDelta < 0 ? '-scale-x-100' : ''}`}
-                    />
-                    <span>
-                      {angleDelta > 0 ? `Turn Right ${absDelta}°` : `Turn Left ${absDelta}°`}
+                      Qibla Auto-Set: {qibla.bearingRounded}° {qibla.cardinalFull}
                     </span>
                   </>
                 )}
               </div>
 
-              {/* FIXED TOP ALIGNMENT MARKER */}
-              <div className="mb-1 flex flex-col items-center" aria-hidden="true">
-                <div
-                  className={`h-0 w-0 border-x-[8px] border-x-transparent border-t-[11px] transition-colors ${
-                    isAligned ? 'border-t-emerald-500' : 'border-t-amber-500'
-                  }`}
-                />
-              </div>
+              {/* FIXED TOP ALIGNMENT INDICATOR (shown when live phone compass is active) */}
+              {isLiveSensor && (
+                <div className="mb-1 flex flex-col items-center" aria-hidden="true">
+                  <div
+                    className={`h-0 w-0 border-x-[8px] border-x-transparent border-t-[11px] transition-colors ${
+                      isAligned ? 'border-t-emerald-500' : 'border-t-amber-500'
+                    }`}
+                  />
+                </div>
+              )}
 
-              {/* LUXURY ISLAMIC COMPASS DIAL */}
+              {/* AUTOMATIC ISLAMIC COMPASS DIAL */}
               <div
                 className={`relative flex h-64 w-64 sm:h-72 sm:w-72 items-center justify-center rounded-full p-2 transition-shadow duration-300 ${
                   isAligned
@@ -619,12 +480,11 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
                     : 'bg-gradient-to-b from-[#0a4e3a] to-[#052d21] shadow-xl'
                 }`}
               >
-                {/* Rotating Compass Rose + Kaaba Pointer */}
+                {/* Compass Rose + Auto-Pointed Golden Kaaba Arrow */}
                 <div
                   className="relative h-full w-full rounded-full border-2 border-[#DFBA5C]/60 bg-[#063829] transition-transform duration-75 ease-out will-change-transform"
                   style={{ transform: `rotate(${dialRotationDeg}deg)` }}
                 >
-                  {/* Degree Ticks */}
                   {degreeTicks.map((deg) => {
                     const isMajor = deg % 90 === 0;
                     const isMid = deg % 30 === 0;
@@ -647,7 +507,7 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
                     );
                   })}
 
-                  {/* Cardinal Labels (N / E / S / W) */}
+                  {/* Cardinal Directions */}
                   <span className="absolute left-1/2 top-5 -translate-x-1/2 text-xs font-extrabold tracking-wider text-rose-400">
                     N
                   </span>
@@ -661,34 +521,40 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
                     W
                   </span>
 
-                  {/* EXACT QIBLA POINTER ARM + KAABA EMBLEM */}
+                  {/* EXACT KAABA DIRECTION NEEDLE (Automatically locked to Qibla angle) */}
                   <div
                     className="absolute inset-0 flex flex-col items-center"
                     style={{ transform: `rotate(${qibla.bearingDeg}deg)` }}
                   >
-                    {/* Kaaba Icon at outer rim */}
                     <div className="mt-3 flex flex-col items-center">
                       <div
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl border-2 shadow-lg ${
+                        className={`flex h-9 w-9 items-center justify-center rounded-xl border-2 shadow-lg transition-transform ${
                           isAligned
                             ? 'border-amber-300 bg-emerald-500 scale-110'
                             : 'border-[#E6C15A] bg-[#04241a]'
-                        } transition-transform`}
+                        }`}
                       >
-                        {/* Crisp Minimal Kaaba SVG */}
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <rect x="4" y="5" width="16" height="15" rx="2" fill="#111827" stroke="#F4D372" strokeWidth="1.6" />
+                          <rect
+                            x="4"
+                            y="5"
+                            width="16"
+                            height="15"
+                            rx="2"
+                            fill="#111827"
+                            stroke="#F4D372"
+                            strokeWidth="1.6"
+                          />
                           <rect x="4" y="9" width="16" height="2.6" fill="#F4D372" />
                           <rect x="13.5" y="13.5" width="3" height="5.5" rx="0.5" fill="#F4D372" />
                         </svg>
                       </div>
-                      {/* Gold Pointer Needle from Kaaba to Center */}
                       <div className="h-16 sm:h-20 w-1 rounded-full bg-gradient-to-b from-[#F4D372] via-[#D4A63B] to-transparent" />
                     </div>
                   </div>
                 </div>
 
-                {/* Stationary Center Readout Hub */}
+                {/* Center Hub */}
                 <div className="pointer-events-none absolute flex h-24 w-24 sm:h-28 sm:w-28 flex-col items-center justify-center rounded-full border border-[#DFBA5C]/45 bg-[#04281d]/95 text-center shadow-lg">
                   <span className="text-[10px] font-semibold tracking-wide text-emerald-200/80">
                     QIBLA
@@ -700,43 +566,41 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
                 </div>
               </div>
 
-              {/* Desktop / No-Sensor Fallback Control OR Calibration Tip */}
-              {!isLiveSensor ? (
-                <div className="mt-4 w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      {sensorStatus === 'denied'
-                        ? 'Compass permission blocked — test rotation or open Map View'
-                        : 'No compass sensor detected — rotate dial or open Map View'}
-                    </span>
-                    <span className="font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                      {Math.round(manualHeading)}°
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={359}
-                    value={Math.round(manualHeading)}
-                    onChange={(e) => setManualHeading(Number(e.target.value))}
-                    aria-label="Test compass heading"
-                    className="nr-slider w-full"
-                  />
-                  <div className="flex justify-end">
+              {/* BOTTOM DIRECT GUIDANCE (No manual slider — completely automatic!) */}
+              <div className="mt-4 w-full rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 p-3.5 text-center space-y-2.5">
+                {sensorStatus === 'needs_ios_permission' ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestIosCompass}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <Compass className="h-4 w-4" />
+                    <span>Enable Live Phone Compass</span>
+                  </button>
+                ) : isLiveSensor ? (
+                  <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                    Live compass active — hold your phone flat and turn until the Kaaba aligns at the top.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Golden Kaaba arrow points directly to exact Qibla (
+                      <strong className="font-mono-tabular text-emerald-700 dark:text-emerald-400">
+                        {qibla.bearingRounded}° {qibla.cardinalFull}
+                      </strong>
+                      ) from True North.
+                    </p>
                     <button
                       type="button"
                       onClick={() => setViewMode('map')}
-                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      Open Street-Level Map Qibla Line →
+                      <MapIcon className="h-3.5 w-3.5" />
+                      <span>View Exact Qibla Line on Street Map</span>
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Hold your phone flat away from magnets. Move in a gentle figure-8 if needed to calibrate.
-                </p>
-              )}
+                  </>
+                )}
+              </div>
             </div>
           ) : (
             /* STREET-LEVEL MAP QIBLA LINE VIEW */
@@ -745,11 +609,11 @@ export const QiblaCompassModal: React.FC<QiblaCompassModalProps> = ({
                 <div ref={mapContainerRef} className="h-72 sm:h-80 w-full" />
               </div>
               <p className="text-center text-xs text-slate-600 dark:text-slate-300">
-                The golden dashed line points directly from your location toward the Holy Kaaba in Makkah (
+                Auto-set Qibla line pointing straight to Makkah (
                 <strong className="font-mono-tabular text-emerald-700 dark:text-emerald-400">
-                  {qibla.bearingRounded}° {qibla.cardinal}
+                  {qibla.bearingRounded}° {qibla.cardinalFull}
                 </strong>
-                ). Match the line to your street or room wall for 100% indoor accuracy.
+                ). Line up with your street or building for exact direction anywhere in the world.
               </p>
             </div>
           )}

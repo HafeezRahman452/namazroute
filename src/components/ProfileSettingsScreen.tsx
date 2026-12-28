@@ -32,6 +32,7 @@ interface ProfileSettingsScreenProps {
   preferences: UserPreferences;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onOpenSuperAdminDashboard: () => void;
+  onOpenSuperAdminLogin: () => void;
   onOpenMasjidDashboard: (masjidId: number) => void;
   onReplayOnboarding: () => void;
 }
@@ -55,6 +56,7 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
   preferences,
   onUpdatePreferences,
   onOpenSuperAdminDashboard,
+  onOpenSuperAdminLogin,
   onOpenMasjidDashboard,
   onReplayOnboarding,
 }) => {
@@ -153,15 +155,6 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
                 >
                   <LogIn className="h-4 w-4 text-emerald-600" />
                   <span>Sign In</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoogleSignIn}
-                  disabled={authLoading}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-                >
-                  <Shield className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>{authLoading ? 'Signing in...' : 'Super Admin Google'}</span>
                 </button>
               </>
             )}
@@ -415,15 +408,27 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
           Super Admin can edit Masjid timings, Taraweeh, Eid venues, Events, or Daily Madarsa.
           Your GPS coordinates are used solely for nearby discovery and exact local Iftar timing.
         </p>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onReplayOnboarding}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Replay Onboarding &amp; GPS Setup</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onReplayOnboarding}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Replay Onboarding &amp; GPS Setup</span>
+            </button>
+            {!isSuperAdmin && (
+              <button
+                type="button"
+                onClick={onOpenSuperAdminLogin}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-300 cursor-pointer"
+              >
+                <Shield className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Super Admin Login</span>
+              </button>
+            )}
+          </div>
           <span className="inline-flex items-center gap-1 text-slate-400">
             <HelpCircle className="h-3.5 w-3.5" />
             All Masjid edits are logged with timestamp and authorised role.

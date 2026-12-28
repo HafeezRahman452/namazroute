@@ -5,6 +5,7 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Compass,
   Footprints,
@@ -35,7 +36,9 @@ interface HomeScreenProps {
   t: TranslationBundle;
   userLocation: UserLocationState;
   currentTime: string;
+  isLiveTime?: boolean;
   onChangeTime: (hhmm: string) => void;
+  onResetToLiveTime?: () => void;
   activePrayer: PrayerName;
   activePrayerWindow: CalculatedPrayerWindow;
   activePrayerStatusText: string;
@@ -55,6 +58,7 @@ interface HomeScreenProps {
   onOpenIftarAlarms: () => void;
   onOpenQibla: () => void;
   onOpenRegisterMasjid: () => void;
+  onOpenLocationPicker: () => void;
   onRequestLiveGps: () => void;
 }
 
@@ -62,7 +66,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   t,
   userLocation,
   currentTime,
+  isLiveTime = true,
   onChangeTime,
+  onResetToLiveTime,
   activePrayer,
   activePrayerWindow,
   activePrayerStatusText,
@@ -82,6 +88,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenIftarAlarms,
   onOpenQibla,
   onOpenRegisterMasjid,
+  onOpenLocationPicker,
   onRequestLiveGps,
 }) => {
   const [listFilter, setListFilter] = useState<'all' | 'verified' | 'active'>('all');
@@ -135,7 +142,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 Please enable your location to find nearby Masjids.
               </p>
               <p className="text-amber-800/80 dark:text-amber-300/80">
-                Currently showing {userLocation.locality}, {userLocation.city}. Enable GPS for live area &amp; local Iftar accuracy.
+                Currently showing {userLocation.locality}, {userLocation.city}. Enable GPS for live area &amp; local prayer time accuracy.
               </p>
             </div>
           </div>
@@ -150,6 +157,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       )}
 
+      {/* ACTIVE LOCATION SELECTOR BAR (Moved cleanly below header / Enable Location — exact same compact card look) */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onOpenLocationPicker}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenLocationPicker();
+          }
+        }}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400">
+            <MapPin className="h-4.5 w-4.5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+              {t.yourLocation} · {userLocation.source === 'gps' ? 'GPS Active' : 'Area Active'}
+            </p>
+            <p className="mt-1 truncate text-sm font-bold text-slate-900 dark:text-white">
+              {userLocation.locality}, {userLocation.city}
+            </p>
+          </div>
+        </div>
+        <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+      </div>
+
       {/* TOP GRID: Current Prayer + Next Prayer + GPS Iftar Hero Card + Where Is Jamaat Happening Now? */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
         {/* 1. CURRENT PRAYER, NEXT PRAYER & TODAY'S DATE */}
@@ -162,24 +198,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </p>
                 <p className="text-[11px] text-emerald-200/90 truncate">{todayDates.hijri}</p>
               </div>
-              <label className="relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/25 cursor-pointer">
-                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="font-mono-tabular">{formatTime12h(currentTime)}</span>
-                <input
-                  type="time"
-                  value={currentTime}
-                  onChange={(e) => {
-                    if (e.target.value) onChangeTime(e.target.value);
-                  }}
-                  aria-label="Adjust current local time"
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                />
-              </label>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!isLiveTime && onResetToLiveTime && (
+                  <button
+                    type="button"
+                    onClick={onResetToLiveTime}
+                    className="min-h-[34px] rounded-xl bg-amber-400/20 border border-amber-200/40 px-2.5 text-[11px] font-bold text-amber-100 hover:bg-amber-400/30 cursor-pointer"
+                  >
+                    Live
+                  </button>
+                )}
+                <label className="relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs hover:bg-white/25 cursor-pointer">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="font-mono-tabular">{formatTime12h(currentTime)}</span>
+                  <input
+                    type="time"
+                    value={currentTime}
+                    onChange={(e) => {
+                      if (e.target.value) onChangeTime(e.target.value);
+                    }}
+                    aria-label="Adjust current local time"
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="mt-3 flex items-end justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold text-emerald-100">{t.currentPrayer}</p>
+                <p className="text-xs font-semibold text-emerald-100">
+                  {t.currentPrayer} · {userLocation.locality}
+                </p>
                 <h1 className="text-3xl font-bold tracking-tight text-white">
                   {activePrayer === 'Asr' ? 'Asar' : activePrayer}
                 </h1>

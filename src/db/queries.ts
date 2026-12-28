@@ -38,7 +38,6 @@ import {
 } from '../lib/security.ts';
 import { getDateYmdInTimezone } from '../utils/solarIftar.ts';
 
-const SUPER_ADMIN_EMAILS = new Set(['careerwingssocialmedia@gmail.com']);
 const PRAYER_NAMES = ['Fajr', 'Zohar', 'Asr', 'Maghrib', 'Isha'] as const;
 
 export const MAX_MASJID_MEMBERS = 2;
@@ -290,11 +289,14 @@ export async function cleanupExpiredRecords(): Promise<{
 export async function getOrCreateUser(uid: string, email: string, displayName?: string) {
   try {
     const normalizedEmail = email.toLowerCase();
-    const isSuper = SUPER_ADMIN_EMAILS.has(normalizedEmail);
 
     const existing = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     if (existing[0]) {
-      const targetRole = isSuper ? 'super_admin' : existing[0].role;
+      // Never auto-elevate regular Google/Email sign-ins to super_admin
+      const targetRole =
+        existing[0].role === 'super_admin' && existing[0].uid !== 'super_admin_portal'
+          ? 'user'
+          : existing[0].role;
       const code = existing[0].userCode || formatUserCode(existing[0].id);
       const updated = await db
         .update(users)
@@ -315,7 +317,7 @@ export async function getOrCreateUser(uid: string, email: string, displayName?: 
         uid,
         email: normalizedEmail,
         displayName: displayName || normalizedEmail.split('@')[0] || 'Traveler',
-        role: isSuper ? 'super_admin' : 'user',
+        role: 'user',
       })
       .onConflictDoUpdate({
         target: users.uid,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
+  ArrowLeft,
   Bell,
   Building2,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   SelectedLocationPreset,
   SplashAndOnboarding,
 } from './components/SplashAndOnboarding';
+import { SuperAdminLoginModal } from './components/SuperAdminLoginModal';
 import { HYDERABAD_ROUTE_WAYPOINTS } from './data/hyderabadRoute';
 import { isRtlLanguage, TRANSLATIONS } from './i18n/translations';
 import {
@@ -70,6 +72,7 @@ import {
   evaluateMosqueJamaatStatus,
   getCalculatedIndiaTimetable,
   getCurrentLocalTime24,
+  getCurrentTime24InTimezone,
   getNextPrayerInfo,
 } from './utils/prayerEngine';
 import { calculateLocationSolarTimes } from './utils/solarIftar';
@@ -82,6 +85,7 @@ import {
 } from './utils/time';
 
 const ONBOARDING_KEY = 'smf_onboarded_v2';
+const SPLASH_GUARD_KEY = 'smf_splash_started_ts';
 const PREFS_KEY = 'smf_prefs_v1';
 const FAVS_KEY = 'smf_favs_v1';
 const IFTAR_PREFS_KEY = 'smf_iftar_prefs_v1';
@@ -151,8 +155,21 @@ function loadLocalAlarms(): UserAlarmInfo[] {
 }
 
 export default function App() {
-  // Entry flow state: Bismillah Loading Splash -> (New users: Onboarding -> Choice -> Location | Returning users: Home)
-  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
+  // Entry flow state: Bismillah Loading Splash (strictly ONCE) -> Onboarding/Choice/Location or Home
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(() => {
+    try {
+      const lastTs = Number(window.sessionStorage.getItem(SPLASH_GUARD_KEY) || '0');
+      const now = Date.now();
+      // If a service worker or fast double-boot reloaded within 15s, do NOT replay splash a 2nd time
+      if (lastTs > 0 && now - lastTs < 15000) {
+        return false;
+      }
+      window.sessionStorage.setItem(SPLASH_GUARD_KEY, String(now));
+    } catch {
+      // Ignore storage errors
+    }
+    return true;
+  });
   const [onboardingStep, setOnboardingStep] = useState<
     'splash' | 'onboarding' | 'choice' | 'permission' | null
   >(() => (window.localStorage.getItem(ONBOARDING_KEY) ? null : 'onboarding'));
@@ -162,8 +179,36 @@ export default function App() {
 
   // Core navigation & settings state
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [tabHistory, setTabHistory] = useState<AppTab[]>([]);
+
+  const navigateToTab = useCallback((nextTab: AppTab) => {
+    setActiveTab((prev) => {
+      if (prev !== nextTab) {
+        setTabHistory((hist) => [...hist.slice(-15), prev]);
+      }
+      return nextTab;
+    });
+  }, []);
+
+  const handleHeaderBack = useCallback(() => {
+    if (tabHistory.length > 0) {
+      const previous = tabHistory[tabHistory.length - 1];
+      setTabHistory((hist) => hist.slice(0, -1));
+      setActiveTab(previous);
+      return;
+    }
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      return;
+    }
+    // On Home screen (testing mode): step back cleanly to Location Setup / Onboarding flow
+    setOnboardingStep('permission');
+  }, [activeTab, tabHistory]);
   const [preferences, setPreferences] = useState<UserPreferences>(loadPrefs);
-  const [currentTime, setCurrentTime] = useState<string>('13:10');
+  const [currentTime, setCurrentTime] = useState<string>(() =>
+    getCurrentTime24InTimezone('Asia/Kolkata')
+  );
+  const [isManualTimeOverride, setIsManualTimeOverride] = useState<boolean>(false);
   const [mode, setMode] = useState<AppMode>('city');
   const [radiusKm, setRadiusKm] = useState<number>(5);
 
@@ -196,6 +241,7 @@ export default function App() {
   const [showTimetableModal, setShowTimetableModal] = useState(false);
   const [showNotificationsDrawer, setShowNotificationsDrawer] = useState(false);
   const [showAdminDashboard, setShowAdminDashboard] = useState(false);
+  const [showSuperAdminLogin, setShowSuperAdminLogin] = useState(false);
   const [masjidAdminTargetId, setMasjidAdminTargetId] = useState<number | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'register' | 'login' | 'recover'>('register');
@@ -286,6 +332,18 @@ export default function App() {
     () => getNextPrayerInfo(currentTime, calculatedTimetable),
     [currentTime, calculatedTimetable]
   );
+
+  // Keep currentTime synced to the real live clock of the user's active location
+  useEffect(() => {
+    if (isManualTimeOverride) return;
+    const syncLiveClock = () => {
+      const liveNow = getCurrentTime24InTimezone(solarTimes.timezone);
+      setCurrentTime((prev) => (prev === liveNow ? prev : liveNow));
+    };
+    syncLiveClock();
+    const timer = window.setInterval(syncLiveClock, 15000);
+    return () => window.clearInterval(timer);
+  }, [solarTimes.timezone, isManualTimeOverride]);
 
   // Sync user's latest GPS area/city/timezone to backend when signed in (debounced)
   useEffect(() => {
@@ -840,11 +898,17 @@ export default function App() {
     );
   }
 
-  // Show 3 Onboarding Slides -> Register User / Register Masjid -> Location Permission
+  // Show 4 Onboarding Slides -> Choose Account Type -> User Register/Login -> Enable Location
   if (onboardingStep) {
     return (
       <SplashAndOnboarding
         initialStep={onboardingStep}
+        currentUser={userProfile}
+        onAuthSuccess={(payload) => {
+          hydrateAuthenticatedUser(payload);
+          pendingOnboardingActionRef.current = null;
+          showToast(`Welcome, ${payload.user.displayName}!`);
+        }}
         onChooseRegisterUser={() => {
           pendingOnboardingActionRef.current = 'register_user';
         }}
@@ -863,14 +927,14 @@ export default function App() {
           handleSelectLocationPreset(loc);
           const action = pendingOnboardingActionRef.current;
           pendingOnboardingActionRef.current = null;
-          if (action === 'register_user') {
+          if (action === 'register_masjid') {
+            setShowMasjidRegModal(true);
+          } else if (action === 'register_user' && !userProfile) {
             setAuthModalMode('register');
             setShowAuthModal(true);
-          } else if (action === 'login') {
+          } else if (action === 'login' && !userProfile) {
             setAuthModalMode('login');
             setShowAuthModal(true);
-          } else if (action === 'register_masjid') {
-            setShowMasjidRegModal(true);
           }
         }}
       />
@@ -901,12 +965,23 @@ export default function App() {
     <div className="flex min-h-dvh w-full flex-col bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* TOP HEADER */}
       <header className="safe-top sticky top-0 z-[600] border-b border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4">
-          {/* Left: Brand Logo + Current Location Selector */}
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4">
+          {/* Left: Universal Back Button + Brand Logo + Current Location Selector */}
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
-              onClick={() => setActiveTab('home')}
+              onClick={handleHeaderBack}
+              aria-label="Go back"
+              title="Go back"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden xs:inline sm:inline">Back</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('home')}
               className="flex items-center gap-2 shrink-0 cursor-pointer"
             >
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
@@ -925,23 +1000,6 @@ export default function App() {
                 {t.appName}
               </span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setShowLocationPicker(true)}
-              className="flex min-w-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 px-2.5 py-1.5 text-left hover:border-emerald-300 cursor-pointer"
-            >
-              <MapPin className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
-                  {t.yourLocation} · {userLocation.source === 'gps' ? 'GPS Active' : 'Area Active'}
-                </p>
-                <p className="mt-0.5 truncate text-xs font-bold text-slate-900 dark:text-white max-w-[140px] sm:max-w-[200px]">
-                  {userLocation.locality}, {userLocation.city}
-                </p>
-              </div>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            </button>
           </div>
 
           {/* Desktop Nav Links */}
@@ -958,7 +1016,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateToTab(item.id)}
                 className={`py-1 transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === item.id
                     ? 'text-emerald-700 dark:text-emerald-400 underline decoration-2 underline-offset-8'
@@ -1042,7 +1100,15 @@ export default function App() {
             t={t}
             userLocation={userLocation}
             currentTime={currentTime}
-            onChangeTime={setCurrentTime}
+            isLiveTime={!isManualTimeOverride}
+            onChangeTime={(hhmm) => {
+              setIsManualTimeOverride(true);
+              setCurrentTime(hhmm);
+            }}
+            onResetToLiveTime={() => {
+              setIsManualTimeOverride(false);
+              setCurrentTime(getCurrentTime24InTimezone(solarTimes.timezone));
+            }}
             activePrayer={activePrayerInfo.prayer}
             activePrayerWindow={activePrayerInfo.window}
             activePrayerStatusText={activePrayerInfo.statusText}
@@ -1056,11 +1122,11 @@ export default function App() {
             radiusKm={radiusKm}
             onChangeRadius={setRadiusKm}
             onSelectMasjid={(m) => setSelectedMasjidId(m.id)}
-            onNavigateTab={setActiveTab}
+            onNavigateTab={navigateToTab}
             onLaunchMode={(targetMode, startTravel) => {
               setMode(targetMode);
               setRadiusKm(targetMode === 'highway' ? 20 : 2);
-              setActiveTab('map');
+              navigateToTab('map');
               if (startTravel) {
                 stopGpsWatch();
                 setOverrideLocation(null);
@@ -1071,6 +1137,7 @@ export default function App() {
             onOpenIftarAlarms={() => setShowIftarAlarmsModal(true)}
             onOpenQibla={() => setShowQiblaModal(true)}
             onOpenRegisterMasjid={() => setShowMasjidRegModal(true)}
+            onOpenLocationPicker={() => setShowLocationPicker(true)}
             onRequestLiveGps={handleRequestRealGps}
           />
         )}
@@ -1164,7 +1231,14 @@ export default function App() {
             onSignOut={handleSignOut}
             preferences={preferences}
             onUpdatePreferences={handleUpdatePreferences}
-            onOpenSuperAdminDashboard={() => setShowAdminDashboard(true)}
+            onOpenSuperAdminDashboard={() => {
+              if (isSuperAdmin) {
+                setShowAdminDashboard(true);
+              } else {
+                setShowSuperAdminLogin(true);
+              }
+            }}
+            onOpenSuperAdminLogin={() => setShowSuperAdminLogin(true)}
             onOpenMasjidDashboard={(mId) => setMasjidAdminTargetId(mId)}
             onReplayOnboarding={() => setOnboardingStep('splash')}
           />
@@ -1192,7 +1266,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateToTab(item.id)}
                 className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                   active
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -1321,7 +1395,7 @@ export default function App() {
       />
 
       <AdminDashboardModal
-        isOpen={showAdminDashboard}
+        isOpen={showAdminDashboard && isSuperAdmin}
         onClose={() => setShowAdminDashboard(false)}
         onOpenMasjidDashboard={(mId) => {
           setShowAdminDashboard(false);
@@ -1330,6 +1404,16 @@ export default function App() {
         onDataChanged={() => {
           lastDiscoverAnchorRef.current = null;
           setRefreshTick((n) => n + 1);
+        }}
+      />
+
+      <SuperAdminLoginModal
+        isOpen={showSuperAdminLogin}
+        onClose={() => setShowSuperAdminLogin(false)}
+        onAuthenticated={(payload) => {
+          hydrateAuthenticatedUser(payload);
+          showToast('Super Admin unlocked securely.');
+          setShowAdminDashboard(true);
         }}
       />
 

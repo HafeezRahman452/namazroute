@@ -69,14 +69,16 @@ export function detectCurrentActivePrayer(
   for (const w of timetable) {
     const start = timeToMinutes(w.startTime);
     const end = timeToMinutes(w.endTime);
-    if (nowMin >= start && nowMin <= end) {
+    const inWindow = w.prayer === 'Isha' ? nowMin >= start && nowMin <= end : nowMin >= start && nowMin < end;
+    if (inWindow) {
       const isFridayJumuahWindow = isFriday && w.prayer === 'Zohar';
+      const displayLabel = w.prayer === 'Asr' ? 'Asar' : w.prayer;
       return {
         prayer: w.prayer,
         window: w,
         statusText: isFridayJumuahWindow
           ? "Jumu'ah / Zohar Time Active"
-          : `${w.prayer} Time Active`,
+          : `${displayLabel} Time Active`,
         isFridayJumuahWindow,
       };
     }
@@ -242,4 +244,23 @@ export function getFormattedDates(): { gregorian: string; hijri: string } {
 export function getCurrentLocalTime24(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function getCurrentTime24InTimezone(timezone?: string): string {
+  const now = new Date();
+  if (!timezone) return getCurrentLocalTime24();
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const rawH = parts.find((p) => p.type === 'hour')?.value ?? '00';
+    const rawM = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    const h = rawH === '24' ? '00' : rawH.padStart(2, '0');
+    return `${h}:${rawM.padStart(2, '0')}`;
+  } catch {
+    return getCurrentLocalTime24();
+  }
 }

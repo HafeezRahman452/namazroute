@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { Router } from 'express';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   masjidLocations,
@@ -72,61 +73,135 @@ function serializeSafeUser(user: typeof users.$inferSelect) {
   };
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function normalizeEmail(raw: string): string {
+  return String(raw ?? '').trim().toLowerCase();
+}
+
+function isValidEmail(email: string): boolean {
+  return email.length >= 5 && email.length <= 160 && EMAIL_RE.test(email);
+}
+
+function isValidPasswordOrPin(secret: string): boolean {
+  return secret.length >= 4 && secret.length <= 64;
+}
+
+function parseAccountIdentifier(body: {
+  identifier?: string;
+  email?: string;
+  mobileNumber?: string;
+}): { email: string | null; mobile: string | null } {
+  const rawEmail = normalizeEmail(body.email ?? '');
+  const rawMobile = normalizeMobile(body.mobileNumber ?? '');
+  let email: string | null = isValidEmail(rawEmail) ? rawEmail : null;
+  let mobile: string | null = isValidMobile(rawMobile) ? rawMobile : null;
+
+  const rawId = String(body.identifier ?? '').trim();
+  if (rawId) {
+    if (rawId.includes('@')) {
+      const normalized = normalizeEmail(rawId);
+      if (isValidEmail(normalized)) email = normalized;
+    } else {
+      const normalized = normalizeMobile(rawId);
+      if (isValidMobile(normalized)) mobile = normalized;
+    }
+  }
+  return { email, mobile };
+}
+
+async function findUserByEmailOrMobile(email: string | null, mobile: string | null) {
+  if (email) {
+    const byEmail = await db
+      .select()
+      .from(users)
+      .where(sql`lower(${users.email}) = ${email}`)
+      .limit(1);
+    if (byEmail[0]) return byEmail[0];
+  }
+  if (mobile) {
+    const byMobile = await db
+      .select()
+      .from(users)
+      .where(eq(users.mobileNumber, mobile))
+      .limit(1);
+    if (byMobile[0]) return byMobile[0];
+  }
+  return null;
+}
+
 export function createAuthAndRegistrationRouter(): Router {
   const router = Router();
 
   // =========================================================================
-  // 1. SIMPLE USER REGISTRATION (Mobile Number + 4-digit PIN)
+  // 1. USER REGISTRATION (Email or Mobile Number + Password / 4-digit PIN)
   // =========================================================================
   router.post('/api/auth/register-user', async (req, res) => {
     try {
       const body = req.body as {
+        identifier?: string;
+        email?: string;
         mobileNumber?: string;
+        password?: string;
         pin?: string;
+        displayName?: string;
+        name?: string;
         area?: string;
         city?: string;
       };
 
-      const mobile = normalizeMobile(body.mobileNumber ?? '');
-      const pin = String(body.pin ?? '').trim();
+      const { email, mobile } = parseAccountIdentifier(body);
+      const secret = String(body.password ?? body.pin ?? '').trim();
+      const rawName = String(body.displayName ?? body.name ?? '').trim().slice(0, 80);
 
-      if (!isValidMobile(mobile)) {
-        res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+      if (!email && !mobile) {
+        res.status(400).json({
+          error: 'Please enter a valid email address or 10-digit mobile number.',
+        });
         return;
       }
-      if (!isValidPin(pin)) {
-        res.status(400).json({ error: 'Please enter a 4-digit numeric PIN.' });
+      if (!isValidPasswordOrPin(secret)) {
+        res.status(400).json({
+          error: 'Please enter a password or PIN with at least 4 characters.',
+        });
         return;
       }
 
-      // Prevent duplicate mobile accounts
-      const existing = await db
-        .select()
-        .from(users)
-        .where(eq(users.mobileNumber, mobile))
-        .limit(1);
-      if (existing[0]) {
+      // Prevent duplicate email or mobile accounts
+      const existing = await findUserByEmailOrMobile(email, mobile);
+      if (existing) {
+        const isGoogleOnly = Boolean(email && !existing.pinHash);
         res.status(409).json({
-          error: 'An account with this mobile number already exists. Please sign in instead.',
+          error: isGoogleOnly
+            ? 'This email is already linked with Google. Use Forgot Password / PIN to set a password or sign in with Google.'
+            : email
+            ? 'An account with this email address already exists. Please use Existing Login.'
+            : 'An account with this mobile number already exists. Please use Existing Login.',
         });
         return;
       }
 
       const recoveryCode = generateRecoveryCode();
-      const pinHash = hashSecret(pin);
+      const pinHash = hashSecret(secret);
       const recoveryCodeHash = hashSecret(recoveryCode);
       const ipAddress = getClientIp(req);
       const userAgent = String(req.headers['user-agent'] ?? '');
+      const defaultDisplayName =
+        rawName ||
+        (email ? email.split('@')[0].slice(0, 40) : `User ${(mobile ?? '').slice(-4)}`);
+      const uidPrefix = email
+        ? `email_${sha256Hex(email).slice(0, 12)}_${Date.now()}`
+        : `mob_${mobile}_${Date.now()}`;
 
       const inserted = await db
         .insert(users)
         .values({
-          uid: `mob_${mobile}_${Date.now()}`,
-          email: '',
-          mobileNumber: mobile,
+          uid: uidPrefix,
+          email: email ?? '',
+          mobileNumber: mobile ?? null,
           pinHash,
           recoveryCodeHash,
-          displayName: `User ${mobile.slice(-4)}`,
+          displayName: defaultDisplayName,
           role: 'user',
           lastArea: String(body.area ?? '').slice(0, 80),
           lastCity: String(body.city ?? '').slice(0, 80),
@@ -146,10 +221,11 @@ export function createAuthAndRegistrationRouter(): Router {
       await db.insert(userIftarSettings).values({ userId: finalUser.id }).onConflictDoNothing();
 
       const sessionToken = await createSessionForUser(finalUser.id, ipAddress, userAgent);
+      const loginIdentifier = email || mobile || userCode;
 
       await recordLoginActivity({
         userId: finalUser.id,
-        identifier: mobile,
+        identifier: loginIdentifier,
         action: 'register',
         ipAddress,
         userAgent,
@@ -159,19 +235,19 @@ export function createAuthAndRegistrationRouter(): Router {
 
       await recordAuditLog({
         actorUserId: finalUser.id,
-        actorIdentifier: userCode,
+        actorIdentifier: loginIdentifier,
         actorRole: 'user',
         action: 'user_registered',
         entityType: 'user',
         entityId: finalUser.id,
-        details: { userCode },
+        details: { method: email ? 'email' : 'mobile' },
         ipAddress,
       });
 
       const fullState = await getUserFullState(finalUser.id);
       res.status(201).json({
         sessionToken,
-        recoveryCode, // Shown ONCE to user so they can save it for PIN recovery
+        recoveryCode,
         user: {
           ...serializeSafeUser(finalUser),
           memberships: fullState.memberships,
@@ -185,43 +261,44 @@ export function createAuthAndRegistrationRouter(): Router {
   });
 
   // =========================================================================
-  // 2. MOBILE + 4-DIGIT PIN LOGIN
+  // 2. EMAIL OR MOBILE + PASSWORD / PIN LOGIN
   // =========================================================================
   router.post('/api/auth/login', async (req, res) => {
     try {
       const body = req.body as {
+        identifier?: string;
+        email?: string;
         mobileNumber?: string;
+        password?: string;
         pin?: string;
         area?: string;
         city?: string;
       };
 
-      const mobile = normalizeMobile(body.mobileNumber ?? '');
-      const pin = String(body.pin ?? '').trim();
+      const { email, mobile } = parseAccountIdentifier(body);
+      const secret = String(body.password ?? body.pin ?? '').trim();
       const ipAddress = getClientIp(req);
       const userAgent = String(req.headers['user-agent'] ?? '');
 
-      if (!isValidMobile(mobile) || !isValidPin(pin)) {
-        res.status(400).json({ error: 'Enter your registered mobile number and 4-digit PIN.' });
+      if ((!email && !mobile) || !isValidPasswordOrPin(secret)) {
+        res.status(400).json({
+          error: 'Enter your registered email or mobile number and password/PIN.',
+        });
         return;
       }
 
-      const found = await db
-        .select()
-        .from(users)
-        .where(eq(users.mobileNumber, mobile))
-        .limit(1);
-      const userRow = found[0];
+      const userRow = await findUserByEmailOrMobile(email, mobile);
+      const loginIdentifier = email || mobile || 'unknown';
 
-      if (!userRow || !verifySecret(pin, userRow.pinHash)) {
+      if (!userRow || !verifySecret(secret, userRow.pinHash)) {
         await recordLoginActivity({
           userId: userRow?.id ?? null,
-          identifier: mobile,
+          identifier: loginIdentifier,
           action: 'login_failed',
           ipAddress,
           userAgent,
         });
-        res.status(401).json({ error: 'Invalid mobile number or 4-digit PIN.' });
+        res.status(401).json({ error: 'Invalid email/mobile or password/PIN.' });
         return;
       }
 
@@ -229,7 +306,7 @@ export function createAuthAndRegistrationRouter(): Router {
 
       await recordLoginActivity({
         userId: userRow.id,
-        identifier: mobile,
+        identifier: loginIdentifier,
         action: 'login',
         ipAddress,
         userAgent,
@@ -253,38 +330,142 @@ export function createAuthAndRegistrationRouter(): Router {
   });
 
   // =========================================================================
-  // 3. SECURE PIN RECOVERY (Mobile Number + 6-digit Recovery Code)
+  // 2B. DEDICATED FORGOT PASSWORD / PIN (Safe Reset Request + Verified Google Reset)
   // =========================================================================
-  router.post('/api/auth/recover-pin', async (req, res) => {
+  router.post('/api/auth/forgot-password/request', async (req, res) => {
     try {
       const body = req.body as {
+        identifier?: string;
+        email?: string;
         mobileNumber?: string;
-        recoveryCode?: string;
-        newPin?: string;
       };
 
-      const mobile = normalizeMobile(body.mobileNumber ?? '');
-      const recoveryCode = String(body.recoveryCode ?? '').trim();
-      const newPin = String(body.newPin ?? '').trim();
-      const ipAddress = getClientIp(req);
-      const userAgent = String(req.headers['user-agent'] ?? '');
-
-      if (!isValidMobile(mobile) || !/^\d{6}$/.test(recoveryCode) || !isValidPin(newPin)) {
+      const { email, mobile } = parseAccountIdentifier(body);
+      if (!email && !mobile) {
         res.status(400).json({
-          error: 'Enter your mobile number, 6-digit recovery code, and a new 4-digit PIN.',
+          error: 'Please enter a valid email address or 10-digit mobile number.',
         });
         return;
       }
 
-      const found = await db
-        .select()
-        .from(users)
-        .where(eq(users.mobileNumber, mobile))
-        .limit(1);
-      const userRow = found[0];
+      const userRow = await findUserByEmailOrMobile(email, mobile);
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      if (userRow) {
+        await recordLoginActivity({
+          userId: userRow.id,
+          identifier: email || mobile || userRow.userCode || String(userRow.id),
+          action: 'pin_recovery',
+          ipAddress,
+          userAgent,
+        });
+      }
+
+      // Always return a uniform non-enumerating response; never leak secret OTP codes in HTTP responses
+      res.json({
+        ok: true,
+        message:
+          'If an account matches those details, a reset request has been logged. Use your 6-digit Recovery Code on the Recover Account page—or verify with Google below if you registered with Gmail—to set a new password right away.',
+      });
+    } catch (error) {
+      console.error('Forgot password request failed:', error);
+      res.status(500).json({ error: 'Could not process password reset request. Please try again.' });
+    }
+  });
+
+  // Allows a user who re-verifies ownership via Firebase Google Sign-In to set/reset their account password
+  router.post('/api/auth/set-password-google', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.user || !req.dbUser) {
+        res.status(401).json({ error: 'Please verify your Google account first.' });
+        return;
+      }
+      const body = req.body as { newPassword?: string; newPin?: string };
+      const newSecret = String(body.newPassword ?? body.newPin ?? '').trim();
+      if (!isValidPasswordOrPin(newSecret)) {
+        res.status(400).json({
+          error: 'Please enter a new password or PIN with at least 4 characters.',
+        });
+        return;
+      }
+
+      const userRow = req.dbUser;
+      const nextRecoveryCode = generateRecoveryCode();
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      await db
+        .update(users)
+        .set({
+          pinHash: hashSecret(newSecret),
+          recoveryCodeHash: hashSecret(nextRecoveryCode),
+        })
+        .where(eq(users.id, userRow.id));
+
+      await db
+        .update(userSessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(userSessions.userId, userRow.id));
+
+      const sessionToken = await createSessionForUser(userRow.id, ipAddress, userAgent);
+
+      await recordLoginActivity({
+        userId: userRow.id,
+        identifier: userRow.email || userRow.mobileNumber || String(userRow.id),
+        action: 'pin_recovery',
+        ipAddress,
+        userAgent,
+      });
+
+      const fullState = await getUserFullState(userRow.id);
+      res.json({
+        message: 'Your password/PIN has been updated securely.',
+        sessionToken,
+        newRecoveryCode: nextRecoveryCode,
+        user: {
+          ...serializeSafeUser(userRow),
+          memberships: fullState.memberships,
+        },
+        ...fullState,
+      });
+    } catch (error) {
+      console.error('Google verified password reset failed:', error);
+      res.status(500).json({ error: 'Could not update password. Please try again.' });
+    }
+  });
+
+  // =========================================================================
+  // 3. DEDICATED ACCOUNT RECOVERY (Email or Mobile + 6-digit Recovery Code)
+  // =========================================================================
+  router.post('/api/auth/recover-pin', async (req, res) => {
+    try {
+      const body = req.body as {
+        identifier?: string;
+        email?: string;
+        mobileNumber?: string;
+        recoveryCode?: string;
+        newPassword?: string;
+        newPin?: string;
+      };
+
+      const { email, mobile } = parseAccountIdentifier(body);
+      const recoveryCode = String(body.recoveryCode ?? '').trim();
+      const newSecret = String(body.newPassword ?? body.newPin ?? '').trim();
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      if ((!email && !mobile) || !/^\d{6}$/.test(recoveryCode) || !isValidPasswordOrPin(newSecret)) {
+        res.status(400).json({
+          error: 'Enter your email or mobile, 6-digit recovery code, and a new password/PIN (min 4 characters).',
+        });
+        return;
+      }
+
+      const userRow = await findUserByEmailOrMobile(email, mobile);
 
       if (!userRow || !verifySecret(recoveryCode, userRow.recoveryCodeHash)) {
-        res.status(401).json({ error: 'Invalid mobile number or recovery code.' });
+        res.status(401).json({ error: 'Invalid account or recovery code.' });
         return;
       }
 
@@ -292,7 +473,7 @@ export function createAuthAndRegistrationRouter(): Router {
       await db
         .update(users)
         .set({
-          pinHash: hashSecret(newPin),
+          pinHash: hashSecret(newSecret),
           recoveryCodeHash: hashSecret(nextRecoveryCode),
         })
         .where(eq(users.id, userRow.id));
@@ -307,7 +488,7 @@ export function createAuthAndRegistrationRouter(): Router {
 
       await recordLoginActivity({
         userId: userRow.id,
-        identifier: mobile,
+        identifier: email || mobile || userRow.userCode || String(userRow.id),
         action: 'pin_recovery',
         ipAddress,
         userAgent,
@@ -315,7 +496,7 @@ export function createAuthAndRegistrationRouter(): Router {
 
       const fullState = await getUserFullState(userRow.id);
       res.json({
-        message: 'Your 4-digit PIN has been reset securely.',
+        message: 'Your account has been recovered and password/PIN updated securely.',
         sessionToken,
         newRecoveryCode: nextRecoveryCode,
         user: {
@@ -326,7 +507,243 @@ export function createAuthAndRegistrationRouter(): Router {
       });
     } catch (error) {
       console.error('PIN recovery failed:', error);
-      res.status(500).json({ error: 'PIN recovery failed. Please try again.' });
+      res.status(500).json({ error: 'Account recovery failed. Please try again.' });
+    }
+  });
+
+  // =========================================================================
+  // 3B. SUPER ADMIN AUTHENTICATION (Server-Verified Username & Password Only)
+  // =========================================================================
+  const SUPER_ADMIN_UID = 'super_admin_portal';
+
+  function getEnvSuperAdminCredentials(): { username: string; password: string } | null {
+    const envPass = String(process.env.SUPER_ADMIN_PASSWORD ?? '').trim();
+    if (!envPass) return null;
+    const envUser = String(process.env.SUPER_ADMIN_USERNAME ?? 'admin').trim().toLowerCase();
+    return { username: envUser || 'admin', password: envPass };
+  }
+
+  function safeCompareStrings(a: string, b: string): boolean {
+    const ha = Buffer.from(sha256Hex(a), 'hex');
+    const hb = Buffer.from(sha256Hex(b), 'hex');
+    return ha.length === hb.length && crypto.timingSafeEqual(ha, hb);
+  }
+
+  router.get('/api/admin/auth/status', async (_req, res) => {
+    try {
+      const envCreds = getEnvSuperAdminCredentials();
+      const rows = await db
+        .select({ id: users.id, pinHash: users.pinHash })
+        .from(users)
+        .where(eq(users.uid, SUPER_ADMIN_UID))
+        .limit(1);
+      const dbConfigured = Boolean(rows[0]?.pinHash);
+      res.json({
+        configured: Boolean(envCreds) || dbConfigured,
+        envConfigured: Boolean(envCreds),
+      });
+    } catch (error) {
+      console.error('Super Admin auth status failed:', error);
+      res.status(500).json({ error: 'Could not check Super Admin status.' });
+    }
+  });
+
+  // One-time first-run Super Admin setup when env secret is unset & no hash saved yet
+  router.post('/api/admin/auth/setup', async (req, res) => {
+    try {
+      const envCreds = getEnvSuperAdminCredentials();
+      if (envCreds) {
+        res.status(403).json({
+          error: 'Super Admin credentials are already configured on the server. Please sign in.',
+        });
+        return;
+      }
+
+      const existing = await db
+        .select()
+        .from(users)
+        .where(eq(users.uid, SUPER_ADMIN_UID))
+        .limit(1);
+      if (existing[0]?.pinHash) {
+        res.status(403).json({
+          error: 'Super Admin account is already claimed. Please sign in with your admin password.',
+        });
+        return;
+      }
+
+      const body = req.body as { username?: string; password?: string };
+      const username = String(body.username ?? '').trim().toLowerCase();
+      const password = String(body.password ?? '').trim();
+
+      if (!/^[a-z0-9._@-]{3,40}$/.test(username)) {
+        res.status(400).json({
+          error: 'Admin username must be 3–40 characters (letters, numbers, ., _, -, @).',
+        });
+        return;
+      }
+      if (password.length < 6 || password.length > 64) {
+        res.status(400).json({
+          error: 'Admin password must be at least 6 characters.',
+        });
+        return;
+      }
+
+      const pinHash = hashSecret(password);
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      let adminRow = existing[0];
+      if (adminRow) {
+        const updated = await db
+          .update(users)
+          .set({
+            email: username,
+            pinHash,
+            displayName: 'Super Admin',
+            role: 'super_admin',
+            userCode: 'ADMIN',
+          })
+          .where(eq(users.id, adminRow.id))
+          .returning();
+        adminRow = updated[0];
+      } else {
+        const inserted = await db
+          .insert(users)
+          .values({
+            uid: SUPER_ADMIN_UID,
+            email: username,
+            pinHash,
+            displayName: 'Super Admin',
+            role: 'super_admin',
+            userCode: 'ADMIN',
+          })
+          .returning();
+        adminRow = inserted[0];
+      }
+
+      await db.insert(userLocationPreferences).values({ userId: adminRow.id }).onConflictDoNothing();
+      await db.insert(userIftarSettings).values({ userId: adminRow.id }).onConflictDoNothing();
+
+      const sessionToken = await createSessionForUser(adminRow.id, ipAddress, userAgent);
+
+      await recordLoginActivity({
+        userId: adminRow.id,
+        identifier: username,
+        action: 'login',
+        ipAddress,
+        userAgent,
+      });
+
+      const fullState = await getUserFullState(adminRow.id);
+      res.status(201).json({
+        sessionToken,
+        user: {
+          ...serializeSafeUser(adminRow),
+          memberships: fullState.memberships,
+        },
+        ...fullState,
+      });
+    } catch (error) {
+      console.error('Super Admin setup failed:', error);
+      res.status(500).json({ error: 'Super Admin setup failed. Please try again.' });
+    }
+  });
+
+  router.post('/api/admin/auth/login', async (req, res) => {
+    try {
+      const body = req.body as { username?: string; password?: string };
+      const username = String(body.username ?? '').trim().toLowerCase();
+      const password = String(body.password ?? '').trim();
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      if (!username || !password) {
+        res.status(400).json({ error: 'Enter your Super Admin login and password.' });
+        return;
+      }
+
+      const envCreds = getEnvSuperAdminCredentials();
+      const existing = await db
+        .select()
+        .from(users)
+        .where(eq(users.uid, SUPER_ADMIN_UID))
+        .limit(1);
+      let adminRow = existing[0] ?? null;
+
+      let verified = false;
+      if (envCreds) {
+        // Configured env secret always overrides any fallback hash
+        verified =
+          safeCompareStrings(username, envCreds.username) &&
+          safeCompareStrings(password, envCreds.password);
+      } else if (adminRow?.pinHash) {
+        verified =
+          safeCompareStrings(username, adminRow.email.toLowerCase()) &&
+          verifySecret(password, adminRow.pinHash);
+      } else {
+        res.status(403).json({
+          error: 'Super Admin credentials have not been set yet. Please complete first-run setup.',
+        });
+        return;
+      }
+
+      if (!verified) {
+        await recordLoginActivity({
+          userId: adminRow?.id ?? null,
+          identifier: username,
+          action: 'login_failed',
+          ipAddress,
+          userAgent,
+        });
+        res.status(401).json({ error: 'Invalid Super Admin login or password.' });
+        return;
+      }
+
+      if (!adminRow) {
+        const inserted = await db
+          .insert(users)
+          .values({
+            uid: SUPER_ADMIN_UID,
+            email: envCreds ? envCreds.username : username,
+            displayName: 'Super Admin',
+            role: 'super_admin',
+            userCode: 'ADMIN',
+          })
+          .returning();
+        adminRow = inserted[0];
+        await db.insert(userLocationPreferences).values({ userId: adminRow.id }).onConflictDoNothing();
+        await db.insert(userIftarSettings).values({ userId: adminRow.id }).onConflictDoNothing();
+      } else if (adminRow.role !== 'super_admin') {
+        const updated = await db
+          .update(users)
+          .set({ role: 'super_admin' })
+          .where(eq(users.id, adminRow.id))
+          .returning();
+        adminRow = updated[0] ?? adminRow;
+      }
+
+      const sessionToken = await createSessionForUser(adminRow.id, ipAddress, userAgent);
+
+      await recordLoginActivity({
+        userId: adminRow.id,
+        identifier: username,
+        action: 'login',
+        ipAddress,
+        userAgent,
+      });
+
+      const fullState = await getUserFullState(adminRow.id);
+      res.json({
+        sessionToken,
+        user: {
+          ...serializeSafeUser(adminRow),
+          memberships: fullState.memberships,
+        },
+        ...fullState,
+      });
+    } catch (error) {
+      console.error('Super Admin login failed:', error);
+      res.status(500).json({ error: 'Super Admin login failed. Please try again.' });
     }
   });
 

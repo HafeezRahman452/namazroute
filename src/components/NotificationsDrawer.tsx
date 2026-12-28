@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, CheckCheck, Clock, Compass, MapPin, X } from 'lucide-react';
+import { ArrowLeft, Bell, CheckCheck, Clock, Compass, MapPin, X } from 'lucide-react';
 import { SmartNotificationItem } from '../types/masjid';
 
 interface NotificationsDrawerProps {
@@ -33,6 +33,15 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
       >
         <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-4 py-3.5">
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back</span>
+            </button>
             <Bell className="h-4.5 w-4.5 text-emerald-600" aria-hidden="true" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Smart Alerts

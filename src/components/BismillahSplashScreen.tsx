@@ -8,9 +8,9 @@ interface BismillahSplashScreenProps {
   isDataReady?: boolean;
 }
 
-const FALLBACK_PROGRESS_MS = 5200;
-const FALLBACK_EXIT_MS = 5800;
-const MAX_CEILING_MS = 13500;
+const FALLBACK_PROGRESS_MS = 1400;
+const FALLBACK_EXIT_MS = 1750;
+const MAX_CEILING_MS = 3500;
 
 export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
   onFinished,
@@ -38,7 +38,7 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
     setIsExiting(true);
     window.setTimeout(() => {
       onFinishedRef.current();
-    }, 320);
+    }, 180);
   }, []);
 
   // Play crystal-clear Qari-style Bismillah audio (works on iOS Safari, Android Chrome, Desktop)
@@ -190,8 +190,19 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
         className="pointer-events-none absolute inset-[18px] sm:inset-7 rounded-t-[999px] rounded-b-xl border border-[#DFBA5C]/10"
       />
 
-      {/* Subtle Audio Control (Top Right) */}
-      <div className="relative z-20 flex w-full max-w-md justify-end">
+      {/* Subtle Top Controls: Skip (Left) & Audio (Right) */}
+      <div className="relative z-20 flex w-full max-w-md items-center justify-between">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            triggerFinish();
+          }}
+          className="inline-flex min-h-[40px] items-center rounded-full border border-[#DFBA5C]/30 bg-[#052d21]/65 px-3.5 py-1.5 text-xs font-semibold text-[#EBD07A] backdrop-blur-sm hover:border-[#DFBA5C]/70 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          Skip
+        </button>
+
         <button
           type="button"
           onClick={handleToggleAudio}

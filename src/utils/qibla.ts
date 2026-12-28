@@ -14,6 +14,8 @@ export interface QiblaInfo {
   bearingRounded: number;
   /** Cardinal direction label (e.g. WNW, ENE, SSW) */
   cardinal: string;
+  /** Full human-readable direction name (e.g. West-North-West) */
+  cardinalFull: string;
   /** Great-circle distance to the Holy Kaaba in kilometers */
   distanceKm: number;
   /** True when user is right inside Masjid al-Haram (< 250m from Kaaba) */
@@ -37,6 +39,25 @@ const CARDINALS_16 = [
   'WNW',
   'NW',
   'NNW',
+] as const;
+
+const CARDINAL_FULL_16 = [
+  'North',
+  'North-North-East',
+  'North-East',
+  'East-North-East',
+  'East',
+  'East-South-East',
+  'South-East',
+  'South-South-East',
+  'South',
+  'South-South-West',
+  'South-West',
+  'West-South-West',
+  'West',
+  'West-North-West',
+  'North-West',
+  'North-North-West',
 ] as const;
 
 export function normalizeDegrees(deg: number): number {
@@ -70,6 +91,7 @@ export function calculateQiblaDirection(lat: number, lng: number): QiblaInfo {
     bearingDeg,
     bearingRounded,
     cardinal: CARDINALS_16[cardinalIdx],
+    cardinalFull: CARDINAL_FULL_16[cardinalIdx],
     distanceKm,
     isAtKaaba: distanceKm < 0.25,
   };

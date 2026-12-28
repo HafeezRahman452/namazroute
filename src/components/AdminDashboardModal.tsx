@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -424,15 +425,26 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     >
       <div className="safe-top safe-bottom flex h-full sm:h-[94dvh] w-full max-w-6xl flex-col overflow-hidden sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 shadow-2xl">
         {/* Top Admin Header */}
-        <header className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-3.5">
-          <div>
-            <h2 id="admin-dash-title" className="text-base font-bold text-slate-900 dark:text-white">
-              Smart Masjid Finder —{' '}
-              {isSuperAdmin ? 'Super Admin Dashboard' : 'Masjid Management Panel'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              2-Member Governance, Registrations, Approvals, Users, Audit Trail &amp; System Controls
-            </p>
+        <header className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back</span>
+            </button>
+            <div className="min-w-0">
+              <h2 id="admin-dash-title" className="truncate text-base font-bold text-slate-900 dark:text-white">
+                Smart Masjid Finder —{' '}
+                {isSuperAdmin ? 'Super Admin Dashboard' : 'Masjid Management Panel'}
+              </h2>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                2-Member Governance, Registrations, Approvals, Users, Audit Trail &amp; System Controls
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
