@@ -8,9 +8,9 @@ interface BismillahSplashScreenProps {
   isDataReady?: boolean;
 }
 
-const FALLBACK_PROGRESS_MS = 1400;
-const FALLBACK_EXIT_MS = 1750;
-const MAX_CEILING_MS = 3500;
+const FALLBACK_PROGRESS_MS = 3200;
+const FALLBACK_EXIT_MS = 4200;
+const MAX_CEILING_MS = 15000;
 
 export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
   onFinished,
@@ -26,6 +26,7 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
   const audioPlayingRef = useRef(false);
   const audioStartedOnceRef = useRef(false);
   const progressDoneRef = useRef(false);
+  const fallbackTimerRef = useRef<number | null>(null);
   const onFinishedRef = useRef(onFinished);
 
   useEffect(() => {
@@ -35,16 +36,20 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
   const triggerFinish = useCallback(() => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
     setIsExiting(true);
     window.setTimeout(() => {
       onFinishedRef.current();
-    }, 180);
+    }, 220);
   }, []);
 
-  // Play crystal-clear Qari-style Bismillah audio (works on iOS Safari, Android Chrome, Desktop)
+  // Play crystal-clear full Qari-style Bismillah audio to completion (iOS Safari, Android Chrome, Desktop)
   const startBismillahAudio = useCallback(async () => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio || finishedRef.current) return;
     try {
       audio.muted = false;
       audio.volume = 1.0;
@@ -54,6 +59,11 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
       await audio.play();
       audioPlayingRef.current = true;
       audioStartedOnceRef.current = true;
+      // Cancel any short fallback timer so the entire Bismillah recitation finishes uninterrupted
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       setAudioState('playing');
     } catch {
       audioPlayingRef.current = false;
@@ -70,14 +80,14 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
       setAudioState('ended');
       setProgress(100);
       progressDoneRef.current = true;
-      window.setTimeout(triggerFinish, 260);
+      window.setTimeout(triggerFinish, 320);
     };
 
     const handleTimeUpdate = () => {
       if (audioPlayingRef.current && audio.duration && Number.isFinite(audio.duration)) {
         const pct = Math.min(100, Math.round((audio.currentTime / audio.duration) * 100));
-        setProgress((prev) => Math.max(prev, pct));
-        if (pct >= 98) {
+        setProgress(pct);
+        if (pct >= 99) {
           progressDoneRef.current = true;
         }
       }
@@ -99,7 +109,7 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
     window.addEventListener('touchstart', unlockOnGesture, { capture: true, passive: true });
     window.addEventListener('keydown', unlockOnGesture, { capture: true });
 
-    // Smooth loading progress bar (syncs with audio when playing; smooth fallback when blocked/muted)
+    // Smooth loading progress bar (tracks exact audio playback progress when playing; smooth fallback if blocked)
     const startTime = performance.now();
     let rafId = 0;
 
@@ -118,23 +128,26 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
     };
     rafId = requestAnimationFrame(tick);
 
-    // Auto-advance once loading completes if audio is muted or browser kept autoplay blocked
-    const fallbackTimer = window.setTimeout(() => {
-      if (!audioPlayingRef.current) {
+    // Auto-advance only if browser kept autoplay blocked and user didn't tap to play
+    fallbackTimerRef.current = window.setTimeout(() => {
+      if (!audioPlayingRef.current && !audioStartedOnceRef.current) {
         progressDoneRef.current = true;
         setProgress(100);
         triggerFinish();
       }
     }, FALLBACK_EXIT_MS);
 
-    // Hard safety ceiling so splash never hangs under any condition
+    // Generous safety ceiling (15s) so full ~8s audio always completes while never hanging forever
     const maxCeilingTimer = window.setTimeout(() => {
       triggerFinish();
     }, MAX_CEILING_MS);
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.clearTimeout(fallbackTimer);
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       window.clearTimeout(maxCeilingTimer);
       audio.removeEventListener('ended', handleEnded);
       audio.removeEventListener('timeupdate', handleTimeUpdate);

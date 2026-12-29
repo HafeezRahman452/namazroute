@@ -4,7 +4,7 @@ export type AppMode = 'city' | 'highway';
 
 export type SortMode = 'nearest' | 'next_jamaat';
 
-export type AppTab = 'home' | 'map' | 'search' | 'favourites' | 'profile';
+export type AppTab = 'home' | 'map' | 'search' | 'favourites' | 'alarms' | 'profile';
 
 export type AppLanguage = 'en' | 'ur' | 'hi' | 'ar';
 
@@ -202,8 +202,13 @@ export interface EnrichedMasjid extends MasjidRecord {
   bearingDeg: number;
   isAhead: boolean;
   isBehind: boolean;
+  displayPrayer: PrayerName;
   selectedTiming: PrayerTimingSlot;
   jamaatStatus: JamaatStatusInfo;
+  isEstimatedTiming?: boolean;
+  routeKmFromStart?: number;
+  routeEtaMin?: number;
+  routeDetourKm?: number;
 }
 
 export interface RouteWaypoint {

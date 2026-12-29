@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
+  AlarmClock,
   ArrowLeft,
   Bell,
   Building2,
-  ChevronDown,
   Compass,
   Heart,
   Home,
-  Map as MapIcon,
-  MapPin,
-  Search,
+  Map,
   Shield,
   User,
 } from 'lucide-react';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
+import { AlarmsScreen } from './components/AlarmsScreen';
 import { AuthModal, AuthSuccessPayload } from './components/AuthModal';
 import { BismillahSplashScreen } from './components/BismillahSplashScreen';
 import { FavouritesScreen } from './components/FavouritesScreen';
@@ -74,6 +73,7 @@ import {
   getCurrentLocalTime24,
   getCurrentTime24InTimezone,
   getNextPrayerInfo,
+  selectBestMasjidPrayer,
 } from './utils/prayerEngine';
 import { calculateLocationSolarTimes } from './utils/solarIftar';
 import {
@@ -171,14 +171,14 @@ export default function App() {
     return true;
   });
   const [onboardingStep, setOnboardingStep] = useState<
-    'splash' | 'onboarding' | 'choice' | 'permission' | null
-  >(() => (window.localStorage.getItem(ONBOARDING_KEY) ? null : 'onboarding'));
+    'splash' | 'simulator' | 'onboarding' | 'choice' | 'permission' | null
+  >(() => (window.localStorage.getItem(ONBOARDING_KEY) ? null : 'simulator'));
   const pendingOnboardingActionRef = useRef<'register_user' | 'register_masjid' | 'login' | null>(
     null
   );
 
-  // Core navigation & settings state
-  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  // Core navigation & settings state (default to Live Map so logged-in users immediately see nearby Masjids on map)
+  const [activeTab, setActiveTab] = useState<AppTab>('map');
   const [tabHistory, setTabHistory] = useState<AppTab[]>([]);
 
   const navigateToTab = useCallback((nextTab: AppTab) => {
@@ -231,6 +231,7 @@ export default function App() {
 
   // Auth, favourites, Iftar & alarms, modals, notifications
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [favouriteIds, setFavouriteIds] = useState<string[]>(loadLocalFavs);
   const [iftarSettings, setIftarSettings] = useState<UserIftarSettingsInfo>(loadLocalIftar);
@@ -277,26 +278,55 @@ export default function App() {
     }
   }, []);
 
-  // Firebase Auth listener + PostgreSQL user sync (preserves custom Mobile+PIN session if active)
+  // Hydrate existing Mobile/Email session token on initial load AND sync Firebase Google auth
   useEffect(() => {
+    let active = true;
+
+    const hydrateCustomSession = async () => {
+      if (!getSessionToken()) {
+        if (active) setAuthChecked(true);
+        return;
+      }
+      try {
+        const res = await authFetch('/api/me');
+        if (res.ok && active) {
+          const data = (await res.json()) as AuthSuccessPayload;
+          hydrateAuthenticatedUser(data);
+        } else if (res.status === 401) {
+          clearSessionToken();
+        }
+      } catch {
+        // Non-fatal if offline
+      } finally {
+        if (active) setAuthChecked(true);
+      }
+    };
+    void hydrateCustomSession();
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
-        if (!getSessionToken()) {
+        if (!getSessionToken() && active) {
           setUserProfile(null);
+          setAuthChecked(true);
         }
         return;
       }
       try {
         const res = await authFetch('/api/me');
-        if (res.ok) {
+        if (res.ok && active) {
           const data = (await res.json()) as AuthSuccessPayload;
           hydrateAuthenticatedUser(data);
         }
       } catch {
         // Non-fatal if offline
+      } finally {
+        if (active) setAuthChecked(true);
       }
     });
-    return () => unsub();
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [hydrateAuthenticatedUser]);
 
   const stopGpsWatch = useCallback(() => {
@@ -574,11 +604,36 @@ export default function App() {
           m.lat,
           m.lng
         );
-        const selectedTiming = m.timings[activePrayerInfo.prayer] ?? {
+        const { prayer: displayPrayer } = selectBestMasjidPrayer(
+          currentTime,
+          activePrayerInfo.prayer,
+          m.timings,
+          preferences.jamaatDurationMin
+        );
+        const rawSlot = m.timings[displayPrayer] ?? {
           azaan: null,
           jamaat: null,
           isVerified: false,
         };
+        // If an OSM masjid has no committee-entered Jamaat yet, use local solar prayer start time so time is always accurate
+        const solarFallbackStart =
+          displayPrayer === 'Fajr'
+            ? solarTimes.fajr
+            : displayPrayer === 'Zohar'
+            ? solarTimes.zohar
+            : displayPrayer === 'Asr'
+            ? solarTimes.asr
+            : displayPrayer === 'Maghrib'
+            ? solarTimes.maghrib
+            : solarTimes.isha;
+        const isEstimatedTiming = !rawSlot.jamaat;
+        const selectedTiming = isEstimatedTiming
+          ? {
+              azaan: rawSlot.azaan ?? solarFallbackStart,
+              jamaat: minutesToTime24(timeToMinutes(solarFallbackStart) + (displayPrayer === 'Maghrib' ? 5 : 15)),
+              isVerified: false,
+            }
+          : rawSlot;
         const jamaatStatus = evaluateMosqueJamaatStatus(
           currentTime,
           selectedTiming.jamaat,
@@ -597,8 +652,10 @@ export default function App() {
           bearingDeg,
           isAhead,
           isBehind,
+          displayPrayer,
           selectedTiming,
           jamaatStatus,
+          isEstimatedTiming,
         };
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
@@ -608,6 +665,7 @@ export default function App() {
     roadRoutes,
     mode,
     activePrayerInfo.prayer,
+    solarTimes,
     currentTime,
     preferences.startingSoonWindowMin,
     preferences.jamaatDurationMin,
@@ -617,7 +675,7 @@ export default function App() {
   useEffect(() => {
     if (userLocation.isHighwayStretch && mode === 'city') {
       setMode('highway');
-      setRadiusKm(20);
+      setRadiusKm(10);
     }
   }, [userLocation.isHighwayStretch, mode]);
 
@@ -661,7 +719,8 @@ export default function App() {
       if (m.distanceKm > preferences.notifyDistanceKm && mode === 'city') continue;
 
       if (m.jamaatStatus.code === 'happening_now') {
-        const key = `${m.id}-now-${activePrayerInfo.prayer}`;
+        const pLabel = m.displayPrayer === 'Asr' ? 'Asar' : m.displayPrayer;
+        const key = `${m.id}-now-${m.displayPrayer}`;
         if (!notifiedKeysRef.current.has(key)) {
           notifiedKeysRef.current.add(key);
           newAlerts.push({
@@ -669,7 +728,7 @@ export default function App() {
             masjidId: m.id,
             type: 'happening_now',
             title: `Jamaat Happening Now — ${m.name}`,
-            body: `${activePrayerInfo.prayer} Jamaat at ${formatTime12h(
+            body: `${pLabel} Jamaat at ${formatTime12h(
               m.selectedTiming.jamaat!
             )} (${formatDistanceKm(m.distanceKm)} away).`,
             timestamp: formatTime12h(currentTime),
@@ -677,7 +736,8 @@ export default function App() {
           });
         }
       } else if (m.jamaatStatus.code === 'starting_soon' && m.isAhead) {
-        const key = `${m.id}-soon-${activePrayerInfo.prayer}`;
+        const pLabel = m.displayPrayer === 'Asr' ? 'Asar' : m.displayPrayer;
+        const key = `${m.id}-soon-${m.displayPrayer}`;
         if (!notifiedKeysRef.current.has(key)) {
           notifiedKeysRef.current.add(key);
           newAlerts.push({
@@ -685,7 +745,7 @@ export default function App() {
             masjidId: m.id,
             type: 'starting_soon',
             title: `Jamaat Starting Soon — ${m.name}`,
-            body: `${activePrayerInfo.prayer} at ${formatTime12h(
+            body: `${pLabel} at ${formatTime12h(
               m.selectedTiming.jamaat!
             )} · ${formatDistanceKm(m.distanceKm)} ahead.`,
             timestamp: formatTime12h(currentTime),
@@ -885,59 +945,112 @@ export default function App() {
     }
     await logOut().catch(() => {});
     setUserProfile(null);
+    window.localStorage.removeItem(ONBOARDING_KEY);
+    setOnboardingStep('choice');
     showToast('Signed out securely.');
   }, [showToast]);
 
-  // Show luxury Bismillah loading screen with audio on every app launch; auto-opens next screen when load finishes
+  const alertsEnabled =
+    preferences.notifyCityMode || preferences.notifyHighwayMode || iftarSettings.enabled;
+
+  const handleToggleAlerts = useCallback(async () => {
+    const nextEnabled = !alertsEnabled;
+    if (nextEnabled && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        // Ignore browser permission rejection
+      }
+    }
+    handleUpdatePreferences({
+      notifyCityMode: nextEnabled,
+      notifyHighwayMode: nextEnabled,
+    });
+    setIftarSettings((prev) => {
+      const next = { ...prev, enabled: nextEnabled };
+      window.localStorage.setItem(IFTAR_PREFS_KEY, JSON.stringify(next));
+      return next;
+    });
+    showToast(
+      nextEnabled
+        ? 'Prayer & Iftar alerts turned ON.'
+        : 'Prayer & Iftar alerts turned OFF.'
+    );
+  }, [alertsEnabled, handleUpdatePreferences, showToast]);
+
+  // Show luxury Bismillah loading screen with full audio on app launch
   if (showLaunchSplash) {
     return (
       <BismillahSplashScreen
-        isDataReady={!loadingArea}
+        isDataReady={!loadingArea && authChecked}
         onFinished={() => setShowLaunchSplash(false)}
       />
     );
   }
 
-  // Show 4 Onboarding Slides -> Choose Account Type -> User Register/Login -> Enable Location
-  if (onboardingStep) {
+  // Strict registration/login gate (desktop & mobile): no unauthenticated user can enter the main app
+  const requiresAuthGate = !userProfile;
+  const effectiveOnboardingStep = onboardingStep ?? (requiresAuthGate ? 'choice' : null);
+
+  if (effectiveOnboardingStep) {
     return (
-      <SplashAndOnboarding
-        initialStep={onboardingStep}
-        currentUser={userProfile}
-        onAuthSuccess={(payload) => {
-          hydrateAuthenticatedUser(payload);
-          pendingOnboardingActionRef.current = null;
-          showToast(`Welcome, ${payload.user.displayName}!`);
-        }}
-        onChooseRegisterUser={() => {
-          pendingOnboardingActionRef.current = 'register_user';
-        }}
-        onChooseRegisterMasjid={() => {
-          pendingOnboardingActionRef.current = 'register_masjid';
-        }}
-        onChooseSignIn={() => {
-          pendingOnboardingActionRef.current = 'login';
-        }}
-        onClearChoice={() => {
-          pendingOnboardingActionRef.current = null;
-        }}
-        onComplete={(loc) => {
-          window.localStorage.setItem(ONBOARDING_KEY, '1');
-          setOnboardingStep(null);
-          handleSelectLocationPreset(loc);
-          const action = pendingOnboardingActionRef.current;
-          pendingOnboardingActionRef.current = null;
-          if (action === 'register_masjid') {
+      <>
+        <SplashAndOnboarding
+          initialStep={effectiveOnboardingStep}
+          currentUser={userProfile}
+          onAuthSuccess={(payload) => {
+            hydrateAuthenticatedUser(payload);
+            pendingOnboardingActionRef.current = null;
+            showToast(`Welcome, ${payload.user.displayName}!`);
+          }}
+          onChooseRegisterUser={() => {
+            pendingOnboardingActionRef.current = 'register_user';
+          }}
+          onChooseRegisterMasjid={() => {
+            pendingOnboardingActionRef.current = 'register_masjid';
             setShowMasjidRegModal(true);
-          } else if (action === 'register_user' && !userProfile) {
-            setAuthModalMode('register');
-            setShowAuthModal(true);
-          } else if (action === 'login' && !userProfile) {
-            setAuthModalMode('login');
-            setShowAuthModal(true);
-          }
-        }}
-      />
+          }}
+          onChooseSignIn={() => {
+            pendingOnboardingActionRef.current = 'login';
+          }}
+          onClearChoice={() => {
+            pendingOnboardingActionRef.current = null;
+          }}
+          onComplete={(loc) => {
+            if (!userProfile) {
+              setOnboardingStep('choice');
+              return;
+            }
+            window.localStorage.setItem(ONBOARDING_KEY, '1');
+            setOnboardingStep(null);
+            handleSelectLocationPreset(loc);
+            // Immediately land on Live Map with nearby Masjids searched & Live Map selected
+            setActiveTab('map');
+            setTabHistory([]);
+            pendingOnboardingActionRef.current = null;
+          }}
+        />
+
+        <MasjidRegistrationModal
+          isOpen={showMasjidRegModal}
+          currentUser={userProfile}
+          defaultLat={userLocation.lat}
+          defaultLng={userLocation.lng}
+          defaultArea={userLocation.locality}
+          defaultCity={userLocation.city}
+          onClose={() => setShowMasjidRegModal(false)}
+          onRegistered={(msg, newUser) => {
+            if (newUser) {
+              setUserProfile(newUser);
+              setOnboardingStep('permission');
+            }
+            setShowMasjidRegModal(false);
+            showToast(msg);
+            lastDiscoverAnchorRef.current = null;
+            setRefreshTick((n) => n + 1);
+          }}
+        />
+      </>
     );
   }
 
@@ -962,21 +1075,20 @@ export default function App() {
   );
 
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="flex min-h-dvh w-full flex-col bg-white dark:bg-[#081712] text-[#141A17] dark:text-slate-100">
       {/* TOP HEADER */}
-      <header className="safe-top sticky top-0 z-[600] border-b border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+      <header className="safe-top sticky top-0 z-[600] border-b border-[#DCE4DF] dark:border-emerald-900/60 bg-white/95 dark:bg-[#081712]/95 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4">
-          {/* Left: Universal Back Button + Brand Logo + Current Location Selector */}
+          {/* Left: Circular Back Button + Heritage Emerald Brand */}
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={handleHeaderBack}
               aria-label="Go back"
               title="Go back"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#C8D3CD] dark:border-emerald-900 bg-[#F6F2E9] dark:bg-[#132922] text-[#141A17] dark:text-white hover:bg-[#ECE5D5] transition-colors cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden xs:inline sm:inline">Back</span>
             </button>
 
             <button
@@ -984,33 +1096,32 @@ export default function App() {
               onClick={() => navigateToTab('home')}
               className="flex items-center gap-2 shrink-0 cursor-pointer"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#063B2C] text-white shadow-xs border border-[#F3C46B]/40">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path
-                    d="M12 2.5C7.6 2.5 4 5.95 4 10.25c0 5.3 6.75 10.25 7.6 10.85a.7.7 0 0 0 .8 0c.85-.6 7.6-5.55 7.6-10.85C20 5.95 16.4 2.5 12 2.5Z"
+                    d="M12 3.5c-2.6 1.7-4.5 4.1-4.5 6.8v7.2h9v-7.2c0-2.7-1.9-5.1-4.5-6.8Z"
                     fill="#ffffff"
                   />
-                  <path
-                    d="M12 6c-2.2 1.4-3.7 3.3-3.7 5.4v3h7.4v-3C15.7 9.3 14.2 7.4 12 6Z"
-                    fill="#059669"
-                  />
+                  <path d="M10.3 17.5v-3.8c0-.95.75-1.7 1.7-1.7s1.7.75 1.7 1.7v3.8h-3.4Z" fill="#063B2C" />
+                  <circle cx="12" cy="2.3" r="0.9" fill="#F3C46B" />
                 </svg>
               </span>
-              <span className="hidden sm:inline text-sm font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+              <span className="hidden sm:inline font-display-serif text-base font-bold tracking-tight text-[#141A17] dark:text-white whitespace-nowrap">
                 {t.appName}
               </span>
             </button>
           </div>
 
           {/* Desktop Nav Links */}
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-[#55635C] dark:text-slate-300">
             {(
               [
                 { id: 'home', label: t.home },
-                { id: 'map', label: t.map },
+                { id: 'map', label: 'Live Map' },
                 { id: 'search', label: t.search },
                 { id: 'favourites', label: t.favourites },
-                { id: 'profile', label: t.profile },
+                { id: 'alarms', label: 'Alarms' },
+                { id: 'profile', label: 'Account' },
               ] as const
             ).map((item) => (
               <button
@@ -1019,8 +1130,8 @@ export default function App() {
                 onClick={() => navigateToTab(item.id)}
                 className={`py-1 transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === item.id
-                    ? 'text-emerald-700 dark:text-emerald-400 underline decoration-2 underline-offset-8'
-                    : 'hover:text-slate-900 dark:hover:text-white'
+                    ? 'text-[#063B2C] dark:text-emerald-300 underline decoration-2 underline-offset-8'
+                    : 'hover:text-[#141A17] dark:hover:text-white'
                 }`}
               >
                 {item.label}
@@ -1028,16 +1139,16 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Right: Super Admin / Masjid Admin Shortcut, Notification Bell, Profile Icon */}
+          {/* Right: Super Admin / Masjid Admin Shortcut, Qibla (desktop), Notification Bell, Account */}
           <div className="flex items-center gap-1.5 shrink-0">
             {isSuperAdmin ? (
               <button
                 type="button"
                 onClick={() => setShowAdminDashboard(true)}
                 aria-label="Open Super Admin Dashboard"
-                className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+                className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#063B2C] px-3 text-xs font-semibold text-white hover:bg-[#042C21] cursor-pointer whitespace-nowrap"
               >
-                <Shield className="h-3.5 w-3.5" />
+                <Shield className="h-3.5 w-3.5 text-[#F3C46B]" />
                 <span>Super Admin</span>
               </button>
             ) : primaryMembership ? (
@@ -1045,9 +1156,9 @@ export default function App() {
                 type="button"
                 onClick={() => setMasjidAdminTargetId(primaryMembership.masjidId)}
                 aria-label="Open My Masjid Dashboard"
-                className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+                className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#063B2C] px-3 text-xs font-semibold text-white hover:bg-[#042C21] cursor-pointer whitespace-nowrap"
               >
-                <Building2 className="h-3.5 w-3.5" />
+                <Building2 className="h-3.5 w-3.5 text-[#F3C46B]" />
                 <span>My Masjid</span>
               </button>
             ) : null}
@@ -1057,21 +1168,21 @@ export default function App() {
               onClick={() => setShowQiblaModal(true)}
               aria-label="Open Qibla Direction Compass"
               title="Qibla Direction"
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/50 px-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/60 cursor-pointer whitespace-nowrap"
+              className="hidden lg:inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#F6F2E9] dark:bg-[#132922] px-2.5 text-xs font-bold text-[#063B2C] dark:text-emerald-300 hover:bg-[#ECE5D5] cursor-pointer whitespace-nowrap"
             >
               <Compass className="h-4.5 w-4.5 shrink-0" />
-              <span className="hidden sm:inline">Qibla</span>
+              <span>Qibla</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowNotificationsDrawer(true)}
               aria-label="Open smart notifications"
-              className="relative flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="relative flex h-10 w-10 items-center justify-center rounded-xl text-[#141A17] dark:text-slate-300 hover:bg-[#F6F2E9] dark:hover:bg-[#132922] cursor-pointer"
             >
               <Bell className="h-5 w-5" />
               {unreadNotifCount > 0 && (
-                <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono-tabular text-[10px] font-bold text-white">
+                <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#063B2C] px-1 font-mono-tabular text-[10px] font-bold text-white">
                   {unreadNotifCount}
                 </span>
               )}
@@ -1079,12 +1190,12 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('profile')}
-              aria-label="Open profile and settings"
+              onClick={() => navigateToTab('profile')}
+              aria-label="Open account and settings"
               className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                 activeTab === 'profile'
-                  ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-emerald-300'
+                  : 'text-[#141A17] dark:text-slate-300 hover:bg-[#F6F2E9] dark:hover:bg-[#132922]'
               }`}
             >
               <User className="h-5 w-5" />
@@ -1115,6 +1226,8 @@ export default function App() {
             nextPrayer={nextPrayerInfo}
             solarTimes={solarTimes}
             iftarAlarmActive={iftarAlarmActive}
+            alertsEnabled={alertsEnabled}
+            onToggleAlerts={handleToggleAlerts}
             savedMasjids={favouriteMasjids}
             masjids={visibleMasjids}
             loadingArea={loadingArea}
@@ -1125,7 +1238,7 @@ export default function App() {
             onNavigateTab={navigateToTab}
             onLaunchMode={(targetMode, startTravel) => {
               setMode(targetMode);
-              setRadiusKm(targetMode === 'highway' ? 20 : 2);
+              setRadiusKm(targetMode === 'highway' ? 10 : 2);
               navigateToTab('map');
               if (startTravel) {
                 stopGpsWatch();
@@ -1147,10 +1260,11 @@ export default function App() {
             userLocation={userLocation}
             masjids={visibleMasjids}
             activePrayer={activePrayerInfo.prayer}
+            currentTime={currentTime}
             mode={mode}
             onChangeMode={(nextMode) => {
               setMode(nextMode);
-              setRadiusKm(nextMode === 'highway' ? 20 : 2);
+              setRadiusKm(nextMode === 'highway' ? 10 : 2);
             }}
             radiusKm={radiusKm}
             onChangeRadius={setRadiusKm}
@@ -1189,7 +1303,13 @@ export default function App() {
             onRequestRealGps={handleRequestRealGps}
             gpsStatusMessage={gpsStatusMessage}
             nextHighwayMasjid={nextHighwayMasjid}
-            onOpenDetails={(m) => setSelectedMasjidId(m.id)}
+            onOpenDetails={(m) => {
+              const inList = allEnrichedMasjids.some((x) => x.id === m.id);
+              if (!inList) {
+                setRawMasjids((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+              }
+              setSelectedMasjidId(m.id);
+            }}
           />
         )}
 
@@ -1201,7 +1321,7 @@ export default function App() {
             onSelectMasjid={(m) => setSelectedMasjidId(m.id)}
             onJumpToArea={(preset) => {
               handleSelectLocationPreset(preset);
-              setActiveTab('home');
+              setActiveTab('map');
             }}
           />
         )}
@@ -1209,10 +1329,31 @@ export default function App() {
         {activeTab === 'favourites' && (
           <FavouritesScreen
             favourites={favouriteMasjids}
+            allNearbyMasjids={allEnrichedMasjids}
+            favouriteIds={favouriteIds}
             activePrayer={activePrayerInfo.prayer}
             userLocation={userLocation}
             onSelectMasjid={(m) => setSelectedMasjidId(m.id)}
-            onRemoveFavourite={handleToggleFavourite}
+            onToggleFavourite={handleToggleFavourite}
+            onJumpToArea={(preset) => {
+              handleSelectLocationPreset(preset);
+              setActiveTab('map');
+            }}
+          />
+        )}
+
+        {activeTab === 'alarms' && (
+          <AlarmsScreen
+            userLocation={userLocation}
+            solarTimes={solarTimes}
+            iftarSettings={iftarSettings}
+            alarms={personalAlarms}
+            nearbyMasjids={allEnrichedMasjids}
+            onOpenIftarModal={() => setShowIftarAlarmsModal(true)}
+            onUpdateAlarms={(next) => {
+              setPersonalAlarms(next);
+              window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
+            }}
           />
         )}
 
@@ -1245,36 +1386,77 @@ export default function App() {
         )}
       </main>
 
-      {/* MOBILE BOTTOM NAVIGATION BAR */}
+      {/* MOBILE 5-TAB BOTTOM NAVIGATION BAR: Home | Live Map | Alarms | Qibla | Saved (Account stays in top header) */}
       <nav
         aria-label="Bottom navigation"
-        className="safe-bottom fixed inset-x-0 bottom-0 z-[700] border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md lg:hidden"
+        className="safe-bottom fixed inset-x-0 bottom-0 z-[700] border-t border-[#DCE4DF] dark:border-emerald-900/60 bg-white/95 dark:bg-[#081712]/95 px-2 py-1.5 backdrop-blur-md lg:hidden"
       >
-        <div className="grid h-16 grid-cols-5 items-center">
-          {(
-            [
-              { id: 'home', label: t.home, icon: Home },
-              { id: 'map', label: t.map, icon: MapIcon },
-              { id: 'search', label: t.search, icon: Search },
-              { id: 'favourites', label: t.favourites, icon: Heart },
-              { id: 'profile', label: t.profile, icon: User },
-            ] as const
-          ).map((item) => {
+        <div className="mx-auto grid max-w-lg grid-cols-5 items-center gap-1">
+          {[
+            {
+              key: 'home',
+              label: 'Home',
+              icon: Home,
+              active: !showQiblaModal && activeTab === 'home',
+              onClick: () => {
+                setShowQiblaModal(false);
+                navigateToTab('home');
+              },
+            },
+            {
+              key: 'map',
+              label: 'Live Map',
+              icon: Map,
+              active: !showQiblaModal && (activeTab === 'map' || activeTab === 'search'),
+              onClick: () => {
+                setShowQiblaModal(false);
+                navigateToTab('map');
+              },
+            },
+            {
+              key: 'alarms',
+              label: 'Alarms',
+              icon: AlarmClock,
+              active: !showQiblaModal && activeTab === 'alarms',
+              onClick: () => {
+                setShowQiblaModal(false);
+                navigateToTab('alarms');
+              },
+            },
+            {
+              key: 'qibla',
+              label: 'Qibla',
+              icon: Compass,
+              active: showQiblaModal,
+              onClick: () => setShowQiblaModal(true),
+            },
+            {
+              key: 'favourites',
+              label: 'Saved',
+              icon: Heart,
+              active: !showQiblaModal && activeTab === 'favourites',
+              onClick: () => {
+                setShowQiblaModal(false);
+                navigateToTab('favourites');
+              },
+            },
+          ].map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
             return (
               <button
-                key={item.id}
+                key={item.key}
                 type="button"
-                onClick={() => navigateToTab(item.id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                  active
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400'
+                onClick={item.onClick}
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
+                  item.active
+                    ? 'bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-emerald-300'
+                    : 'text-[#55635C] dark:text-slate-400'
                 }`}
               >
-                <Icon className={`h-5 w-5 ${active ? 'stroke-[2.4]' : ''}`} aria-hidden="true" />
-                <span className="text-[10px] font-semibold tracking-tight">{item.label}</span>
+                <Icon className={`h-5 w-5 ${item.active ? 'stroke-[2.3]' : ''}`} aria-hidden="true" />
+                <span className={`text-[10px] tracking-tight whitespace-nowrap ${item.active ? 'font-bold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
               </button>
             );
           })}
@@ -1291,6 +1473,10 @@ export default function App() {
         onClose={() => setSelectedMasjidId(null)}
         onToggleFavourite={handleToggleFavourite}
         onOpenReportModal={(m) => setReportingMasjid(m)}
+        onOpenAlarms={() => {
+          setSelectedMasjidId(null);
+          navigateToTab('alarms');
+        }}
         onOpenMasjidDashboard={(mId) => {
           setSelectedMasjidId(null);
           setMasjidAdminTargetId(mId);
@@ -1340,7 +1526,8 @@ export default function App() {
         onClose={() => setShowAuthModal(false)}
         onAuthSuccess={(payload) => {
           hydrateAuthenticatedUser(payload);
-          showToast(`Welcome! Signed in as ${payload.user.userCode}.`);
+          setActiveTab('map');
+          showToast(`Welcome, ${payload.user.displayName}!`);
         }}
         onGoogleSignIn={handleGoogleSignIn}
       />

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   Clock,
   ExternalLink,
@@ -416,42 +417,50 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const pendingRegCount =
     data?.registrationRequests?.filter((r) => r.status === 'pending').length ?? 0;
 
+  const patternCls =
+    tab === 'members' || tab === 'audit' ? 'screen-pattern-crescents' : 'screen-pattern-rub';
+  const cardCls =
+    'rounded-[20px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/92 dark:bg-[#0C1F19]/92 shadow-xs backdrop-blur-[2px]';
+  const inputCls =
+    'h-10 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/55 dark:bg-[#132922] px-3 text-xs text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none';
+
   return (
     <div
-      className="fixed inset-0 z-[1050] flex items-center justify-center bg-slate-900/60 p-0 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[1050] flex items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-dash-title"
     >
-      <div className="safe-top safe-bottom flex h-full sm:h-[94dvh] w-full max-w-6xl flex-col overflow-hidden sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 shadow-2xl">
-        {/* Top Admin Header */}
-        <header className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <div className="safe-top safe-bottom flex h-full sm:h-[94dvh] w-full max-w-6xl flex-col overflow-hidden sm:rounded-[28px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#081712] shadow-2xl">
+        {/* Heritage Emerald Super Admin Header */}
+        <header className="flex items-center justify-between gap-3 bg-[#063B2C] px-4 sm:px-6 py-4 text-white">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onClose}
               aria-label="Back"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
             >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Back</span>
+              <ArrowLeft className="h-4.5 w-4.5" aria-hidden="true" />
             </button>
             <div className="min-w-0">
-              <h2 id="admin-dash-title" className="truncate text-base font-bold text-slate-900 dark:text-white">
-                Smart Masjid Finder —{' '}
-                {isSuperAdmin ? 'Super Admin Dashboard' : 'Masjid Management Panel'}
-              </h2>
-              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                2-Member Governance, Registrations, Approvals, Users, Audit Trail &amp; System Controls
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[#F3C46B]">
+                {isSuperAdmin ? 'Super Admin' : 'Masjid Management'}
               </p>
+              <h2
+                id="admin-dash-title"
+                className="truncate font-display-serif text-lg sm:text-2xl font-bold text-white"
+              >
+                {isSuperAdmin ? 'System Approvals & Control' : 'Masjid Management Panel'}
+              </h2>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadOverview()}
               aria-label="Refresh admin data"
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -459,50 +468,47 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close admin dashboard"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className={`flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 ${patternCls}`}>
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-2xl border-2 border-rose-300 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/50 p-4 text-sm font-bold text-rose-800 dark:text-rose-200 whitespace-pre-line"
+              className="flex items-start gap-2.5 rounded-[20px] border border-[#F5B7B1] bg-[#FCE2E0] dark:border-rose-900 dark:bg-rose-950/60 p-4 text-sm font-bold text-[#B91C1C] dark:text-rose-200 whitespace-pre-line"
             >
-              <ShieldAlert className="h-5 w-5 shrink-0 text-rose-600 mt-0.5" />
+              <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {statusMsg && (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/50 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+            <div className="rounded-2xl border border-[#86EFAC] bg-[#86EFAC]/25 dark:border-emerald-900 dark:bg-emerald-950/60 px-4 py-3 text-xs font-bold text-[#063B2C] dark:text-emerald-200">
               {statusMsg}
             </div>
           )}
 
           {data && (
             <>
-              {/* 6 Dashboard Statistics */}
+              {/* 6 Dashboard KPI Statistics */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {[
-                  { label: 'Total Masjids', value: data.stats.totalMasjids },
-                  { label: 'Verified Masjids', value: data.stats.verifiedMasjids },
-                  { label: 'Pending Approvals', value: data.stats.pendingApprovals },
-                  { label: 'Total Users', value: data.stats.totalUsers },
-                  { label: 'Authorised Members', value: data.stats.activeMasjidAdmins },
-                  { label: 'Open Reports', value: data.stats.reportedIncorrectTimings },
+                  { label: 'Masjids', value: data.stats.totalMasjids, tone: 'text-[#063B2C] dark:text-[#86EFAC]' },
+                  { label: 'Pending', value: data.stats.pendingApprovals, tone: 'text-[#9A6B16] dark:text-[#F3C46B]' },
+                  { label: 'Users', value: data.stats.totalUsers, tone: 'text-[#141A17] dark:text-white' },
+                  { label: 'Verified', value: data.stats.verifiedMasjids, tone: 'text-[#063B2C] dark:text-emerald-300' },
+                  { label: 'Members', value: data.stats.activeMasjidAdmins, tone: 'text-[#063B2C] dark:text-emerald-300' },
+                  { label: 'Open Reports', value: data.stats.reportedIncorrectTimings, tone: 'text-[#B91C1C] dark:text-rose-400' },
                 ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5"
-                  >
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <div key={stat.label} className={`${cardCls} p-4`}>
+                    <p className="text-[11px] font-semibold text-[#55635C] dark:text-slate-400">
                       {stat.label}
                     </p>
-                    <p className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
+                    <p className={`mt-1 font-mono-tabular text-2xl font-bold ${stat.tone}`}>
                       {stat.value}
                     </p>
                   </div>
@@ -510,15 +516,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               </div>
 
               {/* Navigation Tabs */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 p-1">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/60 bg-[#F6F2E9] dark:bg-[#132922] p-1">
                   {(
                     [
                       ...(isSuperAdmin
                         ? [
                             {
                               id: 'requests' as const,
-                              label: `Registrations (${pendingRegCount})`,
+                              label: `Approvals (${pendingRegCount})`,
                             },
                           ]
                         : []),
@@ -549,10 +555,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => setTab(item.id)}
-                      className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold cursor-pointer ${
+                      className={`min-h-[36px] rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer ${
                         tab === item.id
-                          ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-300'
+                          ? 'bg-[#063B2C] text-white shadow-xs'
+                          : 'text-[#55635C] dark:text-slate-300 hover:text-[#141A17] dark:hover:text-white'
                       }`}
                     >
                       {item.label}
@@ -564,7 +570,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAddForm((prev) => !prev)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#063B2C] px-4 text-xs font-bold text-white hover:bg-[#042C21] cursor-pointer"
                   >
                     <Plus className="h-4 w-4" />
                     <span>Add New Masjid</span>
@@ -574,10 +580,19 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
               {/* TAB: REGISTRATION & MEMBER REQUESTS QUEUE */}
               {tab === 'requests' && isSuperAdmin && (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                      Pending Masjid Approvals
+                    </h3>
+                    <span className="font-mono-tabular text-xs font-bold text-[#9A6B16] dark:text-[#F3C46B]">
+                      {pendingRegCount} pending
+                    </span>
+                  </div>
+
                   {(!data.registrationRequests || data.registrationRequests.length === 0) ? (
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500">
-                      <ClipboardCheck className="mx-auto h-8 w-8 text-emerald-600 mb-2" />
+                    <div className={`${cardCls} p-8 text-center text-xs text-[#55635C] dark:text-slate-400`}>
+                      <ClipboardCheck className="mx-auto h-8 w-8 text-[#063B2C] dark:text-[#86EFAC] mb-2" />
                       No Masjid registration or member access requests yet.
                     </div>
                   ) : (
@@ -588,38 +603,38 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       return (
                         <div
                           key={reqItem.id}
-                          className="flex flex-col gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:flex-row sm:items-center sm:justify-between"
+                          className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}
                         >
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-lg bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">
+                              <span className="rounded-full bg-[#F6F2E9] dark:bg-[#132922] px-2.5 py-0.5 text-[11px] font-bold text-[#9A6B16] dark:text-[#F3C46B] uppercase">
                                 {reqItem.requestType === 'new_masjid'
                                   ? 'New Masjid'
-                                  : 'Join Existing Masjid'}
+                                  : 'Join Existing'}
                               </span>
-                              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                              <span className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
                                 {reqItem.submittedName || targetMasjid?.name || `Masjid #${reqItem.masjidId}`}
                               </span>
                               <span
-                                className={`rounded-lg px-2 py-0.5 font-mono-tabular text-[11px] font-bold ${
+                                className={`rounded-full px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold ${
                                   slotsUsed >= slotsMax
-                                    ? 'bg-rose-100 text-rose-700'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                    ? 'bg-[#FCE2E0] text-[#B91C1C]'
+                                    : 'bg-[#063B2C] text-white'
                                 }`}
                               >
-                                Slots: {slotsUsed}/{slotsMax}
+                                {slotsUsed}/{slotsMax} Slots
                               </span>
                             </div>
-                            <p className="text-xs text-slate-600 dark:text-slate-300">
+                            <p className="text-xs text-[#55635C] dark:text-slate-300">
                               Applicant Role:{' '}
-                              <strong className="capitalize">
+                              <strong className="capitalize text-[#141A17] dark:text-white">
                                 {reqItem.applicantRole.replace('_', ' ')}
                               </strong>{' '}
                               · Mobile: <span className="font-mono-tabular">{reqItem.applicantMobile}</span>
                             </p>
-                            <p className="text-[11px] text-slate-500">
+                            <p className="text-[11px] text-[#55635C] dark:text-slate-400">
                               {reqItem.submittedArea}, {reqItem.submittedCity} · {reqItem.submittedAddress} ·
-                              Status: <strong className="uppercase">{reqItem.status}</strong>
+                              Status: <strong className="uppercase text-[#063B2C] dark:text-[#86EFAC]">{reqItem.status}</strong>
                             </p>
                           </div>
 
@@ -628,7 +643,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleReviewRegistration(reqItem.id, 'approve')}
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#063B2C] px-4 text-xs font-bold text-white hover:bg-[#042C21] cursor-pointer"
                               >
                                 <CheckCircle2 className="h-4 w-4" />
                                 <span>Approve</span>
@@ -636,7 +651,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleReviewRegistration(reqItem.id, 'reject')}
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-rose-200 px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#FCE2E0] px-4 text-xs font-bold text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
                               >
                                 <XCircle className="h-4 w-4" />
                                 <span>Reject</span>
@@ -647,6 +662,28 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       );
                     })
                   )}
+
+                  {/* Quick shortcut to Members & Audit Logs (Matches Screenshot 10) */}
+                  <button
+                    type="button"
+                    onClick={() => setTab('members')}
+                    className={`${cardCls} flex w-full items-center justify-between gap-3 p-4 text-left hover:border-[#063B2C] transition-colors cursor-pointer`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-[#F3C46B]">
+                        <Users className="h-5 w-5" />
+                      </span>
+                      <div>
+                        <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                          Manage Members &amp; Audit Logs
+                        </p>
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
+                          Review 2/2 Masjid slot allocations, remove members, and inspect audit events
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-5 w-5 shrink-0 text-[#063B2C] dark:text-[#F3C46B]" />
+                  </button>
                 </div>
               )}
 
@@ -654,86 +691,86 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               {showAddForm && tab === 'masjids' && (
                 <form
                   onSubmit={handleCreateMasjid}
-                  className="grid grid-cols-1 gap-3 rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-slate-900 p-4 sm:grid-cols-3"
+                  className={`${cardCls} grid grid-cols-1 gap-3 p-4 sm:grid-cols-3`}
                 >
                   <input
                     required
                     placeholder="Masjid Name"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white"
+                    className={inputCls}
                   />
                   <input
                     required
                     placeholder="Area (e.g. Kothapet)"
                     value={newArea}
                     onChange={(e) => setNewArea(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white"
+                    className={inputCls}
                   />
                   <input
                     required
                     placeholder="City"
                     value={newCity}
                     onChange={(e) => setNewCity(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white"
+                    className={inputCls}
                   />
                   <input
                     required
                     placeholder="Full Address"
                     value={newAddress}
                     onChange={(e) => setNewAddress(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white sm:col-span-2"
+                    className={`${inputCls} sm:col-span-2`}
                   />
                   <input
                     placeholder="PIN Code"
                     value={newPincode}
                     onChange={(e) => setNewPincode(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white"
+                    className={`${inputCls} font-mono-tabular`}
                   />
                   <input
                     required
                     placeholder="Latitude"
                     value={newLat}
                     onChange={(e) => setNewLat(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-xs text-slate-900 dark:text-white"
+                    className={`${inputCls} font-mono-tabular`}
                   />
                   <input
                     required
                     placeholder="Longitude"
                     value={newLng}
                     onChange={(e) => setNewLng(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-xs text-slate-900 dark:text-white"
+                    className={`${inputCls} font-mono-tabular`}
                   />
                   <input
                     placeholder="Contact Phone"
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
-                    className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white"
+                    className={`${inputCls} font-mono-tabular`}
                   />
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[#55635C] dark:text-slate-300">
                     <span>Zohar Azaan:</span>
                     <input
                       type="time"
                       value={newZoharAzaan}
                       onChange={(e) => setNewZoharAzaan(e.target.value)}
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1"
+                      className="rounded-lg border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-2 py-1 font-mono-tabular"
                     />
                   </label>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[#55635C] dark:text-slate-300">
                     <span>Zohar Jamaat:</span>
                     <input
                       type="time"
                       value={newZoharJamaat}
                       onChange={(e) => setNewZoharJamaat(e.target.value)}
-                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1"
+                      className="rounded-lg border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-2 py-1 font-mono-tabular"
                     />
                   </label>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[#141A17] dark:text-slate-300">
                     <input
                       type="checkbox"
                       checked={newIsHighway}
                       onChange={(e) => setNewIsHighway(e.target.checked)}
-                      className="h-4 w-4 accent-emerald-600"
+                      className="h-4 w-4 accent-[#063B2C]"
                     />
                     <span>Highway Masjid</span>
                   </label>
@@ -741,13 +778,13 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowAddForm(false)}
-                      className="min-h-[38px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-600 cursor-pointer"
+                      className="min-h-[38px] rounded-xl border border-[#C8D3CD] px-4 text-xs font-bold text-[#55635C] dark:text-slate-300 cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="min-h-[38px] rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white cursor-pointer"
+                      className="min-h-[38px] rounded-xl bg-[#063B2C] px-4 text-xs font-bold text-white hover:bg-[#042C21] cursor-pointer"
                     >
                       Create Masjid
                     </button>
@@ -759,25 +796,31 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               {tab === 'masjids' && (
                 <div className="space-y-3">
                   {data.masjids.map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
-                    >
+                    <div key={m.id} className={`${cardCls} p-4 space-y-3`}>
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                            <h3 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
                               {m.name}
                             </h3>
-                            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                m.isVerified
+                                  ? 'bg-[#86EFAC] text-[#063B2C]'
+                                  : 'bg-[#F6F2E9] text-[#9A6B16]'
+                              }`}
+                            >
                               {m.isVerified ? 'Verified' : 'Unverified'} · {m.approvalStatus}
                             </span>
-                            <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                              Slots: {m.memberSlotsUsed ?? 0}/{m.memberSlotsMax ?? 2}
+                            <span className="rounded-full bg-[#063B2C] px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold text-white">
+                              {m.memberSlotsUsed ?? 0}/{m.memberSlotsMax ?? 2} Slots
                             </span>
                           </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400">
-                            {m.area}, {m.city} ({m.pincode}) · GPS {m.lat.toFixed(4)}, {m.lng.toFixed(4)}
+                          <p className="mt-0.5 text-xs text-[#55635C] dark:text-slate-400">
+                            {m.area}, {m.city} ({m.pincode}) · GPS{' '}
+                            <span className="font-mono-tabular">
+                              {m.lat.toFixed(4)}, {m.lng.toFixed(4)}
+                            </span>
                           </p>
                         </div>
 
@@ -786,7 +829,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenMasjidDashboard(m.dbId!)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#063B2C] px-3 text-xs font-bold text-white hover:bg-[#042C21] cursor-pointer"
                             >
                               <ExternalLink className="h-3.5 w-3.5" /> Full Dashboard
                             </button>
@@ -802,7 +845,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                     isVerified: true,
                                   })
                                 }
-                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white cursor-pointer"
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#063B2C] px-3 text-xs font-bold text-white cursor-pointer"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                               </button>
@@ -811,7 +854,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 onClick={() =>
                                   handleUpdateMasjidFlags(m.dbId!, { approvalStatus: 'rejected' })
                                 }
-                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-xs font-semibold text-white cursor-pointer"
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#FCE2E0] px-3 text-xs font-bold text-[#B91C1C] cursor-pointer"
                               >
                                 <XCircle className="h-3.5 w-3.5" /> Reject
                               </button>
@@ -824,9 +867,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               onClick={() =>
                                 handleUpdateMasjidFlags(m.dbId!, { isVerified: !m.isVerified })
                               }
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/70 dark:bg-[#132922] px-3 text-xs font-bold text-[#141A17] dark:text-slate-200 cursor-pointer"
                             >
-                              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                              <ShieldCheck className="h-3.5 w-3.5 text-[#063B2C] dark:text-[#86EFAC]" />
                               {m.isVerified ? 'Unverify' : 'Verify'}
                             </button>
                           )}
@@ -839,9 +882,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               setEditAzaan(m.timings.Zohar?.azaan ?? '13:00');
                               setEditJamaat(m.timings.Zohar?.jamaat ?? '13:15');
                             }}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/70 dark:bg-[#132922] px-3 text-xs font-bold text-[#141A17] dark:text-slate-200 cursor-pointer"
                           >
-                            <Clock className="h-3.5 w-3.5 text-emerald-600" /> Quick Time
+                            <Clock className="h-3.5 w-3.5 text-[#063B2C] dark:text-[#F3C46B]" /> Quick Time
                           </button>
 
                           <button
@@ -849,9 +892,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                             onClick={() =>
                               setAnnMasjidId(annMasjidId === m.dbId ? null : m.dbId!)
                             }
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/70 dark:bg-[#132922] px-3 text-xs font-bold text-[#141A17] dark:text-slate-200 cursor-pointer"
                           >
-                            <Megaphone className="h-3.5 w-3.5 text-emerald-600" /> Announce
+                            <Megaphone className="h-3.5 w-3.5 text-[#9A6B16] dark:text-[#F3C46B]" /> Announce
                           </button>
 
                           {isSuperAdmin && (
@@ -859,7 +902,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               type="button"
                               onClick={() => handleDeleteMasjid(m.dbId!)}
                               aria-label={`Delete ${m.name}`}
-                              className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              className="flex h-[34px] w-[34px] items-center justify-center rounded-xl bg-[#FCE2E0] text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -868,7 +911,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       </div>
 
                       {editingMasjidId === m.dbId && (
-                        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 p-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] p-3 text-xs">
                           <select
                             value={editPrayer}
                             onChange={(e) => {
@@ -877,7 +920,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               setEditAzaan(m.timings[p]?.azaan ?? '13:00');
                               setEditJamaat(m.timings[p]?.jamaat ?? '13:15');
                             }}
-                            className="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-semibold"
+                            className="h-9 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-2.5 font-bold"
                           >
                             {PRAYERS.map((p) => (
                               <option key={p} value={p}>
@@ -885,28 +928,28 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               </option>
                             ))}
                           </select>
-                          <label className="flex items-center gap-1">
+                          <label className="flex items-center gap-1.5 font-semibold">
                             <span>Azaan</span>
                             <input
                               type="time"
                               value={editAzaan}
                               onChange={(e) => setEditAzaan(e.target.value)}
-                              className="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 font-mono-tabular"
+                              className="h-9 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-2 font-mono-tabular"
                             />
                           </label>
-                          <label className="flex items-center gap-1">
+                          <label className="flex items-center gap-1.5 font-bold text-[#063B2C] dark:text-[#F3C46B]">
                             <span>Jamaat</span>
                             <input
                               type="time"
                               value={editJamaat}
                               onChange={(e) => setEditJamaat(e.target.value)}
-                              className="h-9 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 px-2 font-mono-tabular font-bold"
+                              className="h-9 rounded-xl border border-[#063B2C]/50 bg-white dark:bg-[#0C1F19] px-2 font-mono-tabular font-bold"
                             />
                           </label>
                           <button
                             type="button"
                             onClick={() => handleSaveTiming(m.dbId!)}
-                            className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-600 px-3 font-semibold text-white cursor-pointer"
+                            className="inline-flex h-9 items-center gap-1 rounded-xl bg-[#063B2C] px-3.5 font-bold text-white cursor-pointer"
                           >
                             <Check className="h-3.5 w-3.5" /> Save &amp; Log
                           </button>
@@ -914,23 +957,23 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       )}
 
                       {annMasjidId === m.dbId && (
-                        <div className="flex flex-col gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 p-3 sm:flex-row">
+                        <div className="flex flex-col gap-2 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] p-3 sm:flex-row">
                           <input
                             placeholder="Announcement title"
                             value={annTitle}
                             onChange={(e) => setAnnTitle(e.target.value)}
-                            className="h-9 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs"
+                            className="h-9 flex-1 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-3 text-xs"
                           />
                           <input
                             placeholder="Announcement details..."
                             value={annBody}
                             onChange={(e) => setAnnBody(e.target.value)}
-                            className="h-9 flex-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs"
+                            className="h-9 flex-2 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-3 text-xs"
                           />
                           <button
                             type="button"
                             onClick={() => handlePostAnnouncement(m.dbId!)}
-                            className="h-9 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white cursor-pointer"
+                            className="h-9 rounded-xl bg-[#063B2C] px-4 text-xs font-bold text-white cursor-pointer"
                           >
                             Post
                           </button>
@@ -944,20 +987,17 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               {/* TAB: 2-MEMBER SLOT GOVERNANCE MANAGER */}
               {tab === 'members' && isSuperAdmin && (
                 <div className="space-y-4">
-                  <form
-                    onSubmit={handleAssignMember}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
-                  >
-                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                      <Users className="h-4 w-4 text-emerald-600" />
-                      <span>Assign / Replace Authorised Masjid Member (Strict Max 2 per Masjid)</span>
+                  <form onSubmit={handleAssignMember} className={`${cardCls} p-4 space-y-3`}>
+                    <div className="flex items-center gap-2 font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                      <Users className="h-4.5 w-4.5 text-[#063B2C] dark:text-[#F3C46B]" />
+                      <span>Assign / Replace Authorised Member (Strict Max 2 per Masjid)</span>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                       <select
                         required
                         value={assignUserId}
                         onChange={(e) => setAssignUserId(e.target.value)}
-                        className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs"
+                        className={inputCls}
                       >
                         <option value="">Select User (USR ID)</option>
                         {data.users.map((u) => (
@@ -970,7 +1010,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         required
                         value={assignMasjidId}
                         onChange={(e) => setAssignMasjidId(e.target.value)}
-                        className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs"
+                        className={inputCls}
                       >
                         <option value="">Select Masjid</option>
                         {data.masjids.map((m) => (
@@ -982,7 +1022,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       <select
                         value={assignRole}
                         onChange={(e) => setAssignRole(e.target.value as MasjidMemberRole)}
-                        className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs"
+                        className={inputCls}
                       >
                         <option value="committee_member">Committee Member</option>
                         <option value="imam">Imam</option>
@@ -990,36 +1030,42 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       </select>
                       <button
                         type="submit"
-                        className="min-h-[40px] rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                        className="min-h-[40px] rounded-xl bg-[#063B2C] px-4 text-xs font-bold text-white hover:bg-[#042C21] cursor-pointer"
                       >
                         Assign Authorised Member
                       </button>
                     </div>
                   </form>
 
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {(data.masjidMembers ?? []).map((mem) => {
                       const masjidObj = data.masjids.find((m) => m.dbId === mem.masjidId);
                       const userObj = data.users.find((u) => u.id === mem.userId);
+                      const slotsUsed = masjidObj?.memberSlotsUsed ?? 0;
+                      const slotsMax = masjidObj?.memberSlotsMax ?? 2;
                       return (
-                        <div
-                          key={mem.id}
-                          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2"
-                        >
+                        <div key={mem.id} className={`${cardCls} p-4 space-y-2.5`}>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-xs">
-                              <p className="text-sm font-bold text-slate-900 dark:text-white">
-                                {masjidObj?.name || `Masjid #${mem.masjidId}`} ·{' '}
-                                <span className="capitalize text-emerald-700 dark:text-emerald-400">
+                            <div className="text-xs space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                                  {masjidObj?.name || `Masjid #${mem.masjidId}`}
+                                </p>
+                                <span className="rounded-full bg-[#063B2C] px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold text-white">
+                                  {slotsUsed}/{slotsMax}
+                                </span>
+                                <span className="rounded-full bg-[#F6F2E9] dark:bg-[#132922] px-2.5 py-0.5 text-[11px] font-bold capitalize text-[#9A6B16] dark:text-[#F3C46B]">
                                   {mem.memberRole.replace('_', ' ')}
                                 </span>
-                              </p>
-                              <p className="text-slate-600 dark:text-slate-300">
-                                User: <strong>{userObj?.userCode || `#${mem.userId}`}</strong> · Mobile:{' '}
+                              </div>
+                              <p className="text-[#55635C] dark:text-slate-300">
+                                User: <strong className="font-mono-tabular">{userObj?.userCode || `#${mem.userId}`}</strong> · Mobile:{' '}
                                 <span className="font-mono-tabular">{mem.mobileNumber}</span> · Status:{' '}
                                 <strong
                                   className={
-                                    mem.status === 'active' ? 'text-emerald-700' : 'text-slate-400'
+                                    mem.status === 'active'
+                                      ? 'text-[#063B2C] dark:text-[#86EFAC]'
+                                      : 'text-slate-400'
                                   }
                                 >
                                   {mem.status.toUpperCase()}
@@ -1034,26 +1080,26 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                 onClick={() =>
                                   setRemovingMemberId(removingMemberId === mem.id ? null : mem.id)
                                 }
-                                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#FCE2E0] px-3.5 text-xs font-bold text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
                               >
                                 <UserMinus className="h-3.5 w-3.5" />
-                                <span>Remove Member</span>
+                                <span>Remove</span>
                               </button>
                             )}
                           </div>
 
                           {removingMemberId === mem.id && (
-                            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 p-3">
+                            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#FCE2E0]/75 dark:bg-rose-950/40 p-3">
                               <input
                                 placeholder="Reason for removal (e.g. Left committee)"
                                 value={removalReason}
                                 onChange={(e) => setRemovalReason(e.target.value)}
-                                className="h-9 flex-1 rounded-lg border border-rose-200 bg-white dark:bg-slate-900 px-3 text-xs"
+                                className="h-9 flex-1 rounded-xl border border-[#F5B7B1] bg-white dark:bg-[#0C1F19] px-3 text-xs"
                               />
                               <button
                                 type="button"
                                 onClick={() => void handleRemoveMember(mem.id)}
-                                className="h-9 rounded-lg bg-rose-600 px-3.5 text-xs font-bold text-white cursor-pointer"
+                                className="h-9 rounded-xl bg-[#B91C1C] px-4 text-xs font-bold text-white cursor-pointer"
                               >
                                 Confirm Remove &amp; Free Slot
                               </button>
@@ -1070,7 +1116,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               {tab === 'reports' && (
                 <div className="space-y-2.5">
                   {data.reports.length === 0 ? (
-                    <p className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-center text-xs text-slate-500">
+                    <p className={`${cardCls} p-6 text-center text-xs text-slate-500 dark:text-slate-400`}>
                       No timing correction reports submitted yet.
                     </p>
                   ) : (
@@ -1082,24 +1128,28 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       return (
                         <div
                           key={r.id}
-                          className="flex flex-col gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:flex-row sm:items-center sm:justify-between"
+                          className={`flex flex-col gap-3 ${cardCls} p-4 sm:flex-row sm:items-center sm:justify-between`}
                         >
                           <div>
-                            <p className="text-sm font-bold text-slate-900 dark:text-white">
-                              {masjidName} · {r.prayerName}
+                            <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                              {masjidName}{' '}
+                              <span className="font-sans text-xs font-semibold text-[#9A6B16] dark:text-[#F3C46B]">
+                                · {r.prayerName}
+                              </span>
                             </p>
-                            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
                               Suggested Azaan:{' '}
-                              <span className="font-mono-tabular font-semibold">
+                              <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-slate-100">
                                 {formatTime12h(r.suggestedAzaan)}
                               </span>{' '}
                               · Jamaat:{' '}
-                              <span className="font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
+                              <span className="font-mono-tabular font-bold text-[#063B2C] dark:text-[#86EFAC]">
                                 {formatTime12h(r.suggestedJamaat)}
                               </span>
                             </p>
-                            <p className="mt-0.5 text-[11px] text-slate-500">
-                              By {r.reportedByEmail} · Status: {r.status}
+                            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              By {r.reportedByEmail} · Status:{' '}
+                              <span className="font-semibold capitalize">{r.status}</span>
                               {r.notes ? ` · "${r.notes}"` : ''}
                             </p>
                           </div>
@@ -1109,14 +1159,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleResolveReport(r.id, 'approve')}
-                                className="min-h-[36px] rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white cursor-pointer"
+                                className="min-h-[38px] rounded-xl bg-[#063B2C] hover:bg-[#042C21] px-4 text-xs font-bold text-white cursor-pointer transition-colors"
                               >
                                 Approve &amp; Apply
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleResolveReport(r.id, 'reject')}
-                                className="min-h-[36px] rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-600 cursor-pointer"
+                                className="min-h-[38px] rounded-xl bg-[#FCE2E0] hover:bg-[#FAD2CE] dark:bg-rose-950/60 dark:hover:bg-rose-900/60 px-4 text-xs font-bold text-[#B91C1C] dark:text-rose-300 cursor-pointer transition-colors"
                               >
                                 Reject
                               </button>
@@ -1131,29 +1181,37 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
               {/* TAB: REGISTERED USERS */}
               {tab === 'users' && isSuperAdmin && (
-                <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <div className={`overflow-x-auto ${cardCls}`}>
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
+                    <thead className="bg-[#F6F2E9] dark:bg-[#132922] text-[#5C6660] dark:text-emerald-200/80 border-b border-[#E6DEC8] dark:border-emerald-900/50">
                       <tr>
-                        <th className="px-4 py-2.5">User ID</th>
-                        <th className="px-4 py-2.5">Mobile / Email</th>
-                        <th className="px-4 py-2.5">Role</th>
-                        <th className="px-4 py-2.5">Last Location</th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          User ID
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Mobile / Email
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Role
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Last Location
+                        </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody className="divide-y divide-[#E6DEC8]/70 dark:divide-emerald-900/40">
                       {data.users.map((u) => (
-                        <tr key={u.id}>
-                          <td className="px-4 py-2.5 font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
+                        <tr key={u.id} className="hover:bg-[#F6F2E9]/45 dark:hover:bg-[#132922]/40">
+                          <td className="px-4 py-3 font-mono-tabular font-bold text-[#063B2C] dark:text-[#F3C46B]">
                             {u.userCode}
                           </td>
-                          <td className="px-4 py-2.5 font-mono-tabular">
+                          <td className="px-4 py-3 font-mono-tabular text-[#141A17] dark:text-slate-100">
                             {u.mobileNumber || u.email}
                           </td>
-                          <td className="px-4 py-2.5 capitalize font-semibold">
+                          <td className="px-4 py-3 capitalize font-semibold text-[#141A17] dark:text-slate-200">
                             {u.role.replace('_', ' ')}
                           </td>
-                          <td className="px-4 py-2.5 text-slate-500">
+                          <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
                             {[u.lastArea, u.lastCity].filter(Boolean).join(', ') || '—'}
                           </td>
                         </tr>
@@ -1165,39 +1223,51 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
               {/* TAB: TIMING AUDIT HISTORY */}
               {tab === 'history' && (
-                <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <div className={`overflow-x-auto ${cardCls}`}>
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
+                    <thead className="bg-[#F6F2E9] dark:bg-[#132922] text-[#5C6660] dark:text-emerald-200/80 border-b border-[#E6DEC8] dark:border-emerald-900/50">
                       <tr>
-                        <th className="px-4 py-2.5">Masjid</th>
-                        <th className="px-4 py-2.5">Prayer</th>
-                        <th className="px-4 py-2.5">Previous</th>
-                        <th className="px-4 py-2.5">Updated</th>
-                        <th className="px-4 py-2.5">Changed By</th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Masjid
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Prayer
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Previous
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Updated
+                        </th>
+                        <th className="px-4 py-3 font-bold uppercase tracking-wider text-[10px]">
+                          Changed By
+                        </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody className="divide-y divide-[#E6DEC8]/70 dark:divide-emerald-900/40">
                       {data.timingHistory.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                          <td colSpan={5} className="px-4 py-6 text-center text-slate-500 dark:text-slate-400">
                             No timing changes logged yet.
                           </td>
                         </tr>
                       ) : (
                         data.timingHistory.map((h) => (
-                          <tr key={h.id}>
-                            <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                          <tr key={h.id} className="hover:bg-[#F6F2E9]/45 dark:hover:bg-[#132922]/40">
+                            <td className="px-4 py-3 font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
                               {data.masjids.find((m) => m.dbId === h.masjidId)?.name ??
                                 `Masjid #${h.masjidId}`}
                             </td>
-                            <td className="px-4 py-3">{h.prayerName}</td>
-                            <td className="px-4 py-3 font-mono-tabular text-slate-500">
+                            <td className="px-4 py-3 font-semibold text-[#141A17] dark:text-slate-200">
+                              {h.prayerName}
+                            </td>
+                            <td className="px-4 py-3 font-mono-tabular text-slate-500 dark:text-slate-400">
                               {h.oldJamaat ? formatTime12h(h.oldJamaat) : '—'}
                             </td>
-                            <td className="px-4 py-3 font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
+                            <td className="px-4 py-3 font-mono-tabular font-bold text-[#063B2C] dark:text-[#86EFAC]">
                               {h.newJamaat ? formatTime12h(h.newJamaat) : '—'}
                             </td>
-                            <td className="px-4 py-3 text-slate-500">
+                            <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
                               {h.changedByEmail} ({h.changedByRole})
                             </td>
                           </tr>
@@ -1211,75 +1281,134 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               {/* TAB: AUDIT LOGS & LOGIN ACTIVITY (SUPER ADMIN ONLY - INCLUDES IP) */}
               {tab === 'audit' && isSuperAdmin && (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                    <div className="flex items-center gap-2 text-xs">
-                      <Activity className="h-4 w-4 text-emerald-600" />
-                      <span className="font-bold text-slate-900 dark:text-white">
-                        Expired Events, Janaza &amp; Notices Auto-Cleanup Job
+                  <div className={`flex flex-wrap items-center justify-between gap-3 ${cardCls} p-4`}>
+                    <div className="flex items-center gap-2.5 text-xs">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-[#F3C46B]">
+                        <Activity className="h-4 w-4" />
                       </span>
+                      <div>
+                        <p className="font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
+                          Expired Content Auto-Cleanup
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Clears expired Events, Janaza &amp; Notices across all Masjids
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleRunCleanup()}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#063B2C] hover:bg-[#042C21] px-4 text-xs font-bold text-white cursor-pointer transition-colors"
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <Sparkles className="h-3.5 w-3.5 text-[#F3C46B]" />
                       <span>Run Expired Cleanup Now</span>
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                    <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                      <p className="border-b border-slate-100 dark:border-slate-800 px-4 py-3 text-xs font-bold text-slate-900 dark:text-white">
-                        Security Audit Trail (Super Admin Only)
-                      </p>
+                    <div className={`overflow-x-auto ${cardCls}`}>
+                      <div className="border-b border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] px-4 py-3">
+                        <p className="font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
+                          Security Audit Trail
+                        </p>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9A6B16] dark:text-[#F3C46B]">
+                          Super Admin Only
+                        </p>
+                      </div>
                       <table className="w-full text-left text-[11px]">
-                        <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
+                        <thead className="bg-[#F6F2E9]/40 dark:bg-[#132922]/70 text-[#5C6660] dark:text-emerald-200/70 border-b border-[#E6DEC8]/70 dark:border-emerald-900/40">
                           <tr>
-                            <th className="px-3 py-2">Action</th>
-                            <th className="px-3 py-2">Actor</th>
-                            <th className="px-3 py-2">IP</th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              Action
+                            </th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              Actor
+                            </th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              IP
+                            </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {(data.auditLogs ?? []).slice(0, 20).map((a) => (
-                            <tr key={a.id}>
-                              <td className="px-3 py-2 font-semibold">{a.action}</td>
-                              <td className="px-3 py-2">
-                                {a.actorIdentifier} ({a.actorRole})
-                              </td>
-                              <td className="px-3 py-2 font-mono-tabular text-slate-500">
-                                {a.ipAddress || '—'}
-                              </td>
-                            </tr>
-                          ))}
+                        <tbody className="divide-y divide-[#E6DEC8]/60 dark:divide-emerald-900/40">
+                          {(data.auditLogs ?? []).slice(0, 20).map((a) => {
+                            const upper = (a.action || '').toUpperCase();
+                            const actionTone =
+                              upper.includes('BLOCK') ||
+                              upper.includes('REMOVE') ||
+                              upper.includes('REJECT') ||
+                              upper.includes('FAIL') ||
+                              upper.includes('DELETE')
+                                ? 'text-[#B91C1C] dark:text-rose-300'
+                                : upper.includes('APPROV') || upper.includes('MEMBER')
+                                ? 'text-[#9A6B16] dark:text-[#F3C46B]'
+                                : 'text-[#063B2C] dark:text-[#86EFAC]';
+                            return (
+                              <tr key={a.id} className="hover:bg-[#F6F2E9]/45 dark:hover:bg-[#132922]/40">
+                                <td className={`px-3 py-2.5 font-mono-tabular font-bold ${actionTone}`}>
+                                  {a.action}
+                                </td>
+                                <td className="px-3 py-2.5 text-[#141A17] dark:text-slate-200">
+                                  {a.actorIdentifier}{' '}
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    ({a.actorRole})
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 font-mono-tabular text-slate-500 dark:text-slate-400">
+                                  {a.ipAddress || '—'}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
 
-                    <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                      <p className="border-b border-slate-100 dark:border-slate-800 px-4 py-3 text-xs font-bold text-slate-900 dark:text-white">
-                        Login Activity &amp; IP Addresses (Super Admin Only)
-                      </p>
+                    <div className={`overflow-x-auto ${cardCls}`}>
+                      <div className="border-b border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] px-4 py-3">
+                        <p className="font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
+                          Login Activity &amp; IP Addresses
+                        </p>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9A6B16] dark:text-[#F3C46B]">
+                          Super Admin Only
+                        </p>
+                      </div>
                       <table className="w-full text-left text-[11px]">
-                        <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
+                        <thead className="bg-[#F6F2E9]/40 dark:bg-[#132922]/70 text-[#5C6660] dark:text-emerald-200/70 border-b border-[#E6DEC8]/70 dark:border-emerald-900/40">
                           <tr>
-                            <th className="px-3 py-2">Identifier</th>
-                            <th className="px-3 py-2">Method</th>
-                            <th className="px-3 py-2">IP</th>
-                            <th className="px-3 py-2">Status</th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              Identifier
+                            </th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              Method
+                            </th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              IP
+                            </th>
+                            <th className="px-3 py-2.5 font-bold uppercase tracking-wider text-[10px]">
+                              Status
+                            </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        <tbody className="divide-y divide-[#E6DEC8]/60 dark:divide-emerald-900/40">
                           {(data.loginActivity ?? []).slice(0, 20).map((l) => (
-                            <tr key={l.id}>
-                              <td className="px-3 py-2 font-mono-tabular">{l.identifier}</td>
-                              <td className="px-3 py-2">{l.authMethod}</td>
-                              <td className="px-3 py-2 font-mono-tabular text-slate-500">
+                            <tr key={l.id} className="hover:bg-[#F6F2E9]/45 dark:hover:bg-[#132922]/40">
+                              <td className="px-3 py-2.5 font-mono-tabular text-[#141A17] dark:text-slate-100">
+                                {l.identifier}
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                                {l.authMethod}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono-tabular text-slate-500 dark:text-slate-400">
                                 {l.ipAddress || '—'}
                               </td>
-                              <td className="px-3 py-2 font-bold">
-                                <span className={l.success ? 'text-emerald-600' : 'text-rose-600'}>
+                              <td className="px-3 py-2.5 font-mono-tabular font-bold">
+                                <span
+                                  className={
+                                    l.success
+                                      ? 'inline-block rounded-md bg-[#86EFAC]/70 dark:bg-emerald-900/60 px-2 py-0.5 text-[10px] text-[#063B2C] dark:text-[#86EFAC]'
+                                      : 'inline-block rounded-md bg-[#FCE2E0] dark:bg-rose-950/70 px-2 py-0.5 text-[10px] text-[#B91C1C] dark:text-rose-300'
+                                  }
+                                >
                                   {l.success ? 'OK' : 'FAIL'}
                                 </span>
                               </td>
@@ -1295,13 +1424,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               {/* TAB: SYSTEM SETTINGS */}
               {tab === 'settings' && isSuperAdmin && (
                 <div className="space-y-4">
-                  <form
-                    onSubmit={handleSaveSetting}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
-                  >
-                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                      <Settings className="h-4 w-4 text-emerald-600" />
-                      <span>System Settings</span>
+                  <form onSubmit={handleSaveSetting} className={`${cardCls} p-4 sm:p-5 space-y-3`}>
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-[#F3C46B]">
+                        <Settings className="h-4 w-4" />
+                      </span>
+                      <span className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                        System Settings
+                      </span>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <input
@@ -1309,35 +1439,44 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         placeholder="Setting Key"
                         value={settingKey}
                         onChange={(e) => setSettingKey(e.target.value)}
-                        className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-xs"
+                        className={`${inputCls} font-mono-tabular`}
                       />
                       <input
                         required
                         placeholder="Setting Value"
                         value={settingValue}
                         onChange={(e) => setSettingValue(e.target.value)}
-                        className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs"
+                        className={inputCls}
                       />
                       <button
                         type="submit"
-                        className="min-h-[40px] rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white cursor-pointer"
+                        className="min-h-[42px] rounded-xl bg-[#063B2C] hover:bg-[#042C21] px-4 text-xs font-bold text-white cursor-pointer transition-colors"
                       >
                         Save Setting
                       </button>
                     </div>
                   </form>
 
-                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2 text-xs">
+                  <div className={`${cardCls} p-4 sm:p-5 space-y-2 text-xs`}>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A6B16] dark:text-[#F3C46B] mb-2">
+                      Saved Configuration
+                    </p>
                     {(data.systemSettings ?? []).length === 0 ? (
-                      <p className="text-slate-500">No custom system settings saved yet.</p>
+                      <p className="text-slate-500 dark:text-slate-400">
+                        No custom system settings saved yet.
+                      </p>
                     ) : (
                       (data.systemSettings ?? []).map((s) => (
                         <div
                           key={s.settingKey}
-                          className="flex justify-between rounded-xl bg-slate-50 dark:bg-slate-800/70 px-3 py-2"
+                          className="flex items-center justify-between rounded-xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] px-3.5 py-2.5"
                         >
-                          <span className="font-mono-tabular font-bold">{s.settingKey}</span>
-                          <span>{s.settingValue}</span>
+                          <span className="font-mono-tabular font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                            {s.settingKey}
+                          </span>
+                          <span className="font-medium text-[#141A17] dark:text-slate-200">
+                            {s.settingValue}
+                          </span>
                         </div>
                       ))
                     )}

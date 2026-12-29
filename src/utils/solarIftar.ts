@@ -108,11 +108,17 @@ export function inferTimezoneForCoords(lat: number, lng: number, fallback?: stri
       // ignore invalid fallback
     }
   }
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (resolved) return resolved;
+  } catch {
+    // ignore
+  }
   return 'Asia/Kolkata';
 }
 
 /**
- * Calculates local astronomical solar times (Karachi 18° Fajr/Isha, Hanafi/Standard Asr, NOAA Sunset/Iftar).
+ * Calculates local astronomical solar times (Karachi 18° Fajr/Isha, Standard Asr, NOAA Sunset/Iftar).
  */
 export function calculateLocationSolarTimes(
   lat: number,
@@ -172,9 +178,9 @@ export function calculateLocationSolarTimes(
   const fajrMin = solarNoonMin - fajrHA * 4;
   const ishaMin = solarNoonMin + ishaHA * 4;
 
-  // Asr (Hanafi shadow factor 2 common in India, +2 min Zohar caution)
+  // Zohar (+2 min precautionary Zawal margin) & Standard Asr (shadow factor 1)
   const zoharMin = solarNoonMin + 2;
-  const asrAltDeg = Math.atan(1 / (2 + Math.tan(Math.abs(lat - declDeg) * DEG2RAD))) * RAD2DEG;
+  const asrAltDeg = Math.atan(1 / (1 + Math.tan(Math.abs(lat - declDeg) * DEG2RAD))) * RAD2DEG;
   const asrHA = hourAngleForDepression(lat, declDeg, asrAltDeg);
   const asrMin = solarNoonMin + asrHA * 4;
 

@@ -86,13 +86,12 @@ export function detectCurrentActivePrayer(
 
   const zohar = timetable.find((t) => t.prayer === 'Zohar') ?? timetable[1];
   const fajr = timetable[0];
-  const isha = timetable[4];
 
   if (nowMin < timeToMinutes(fajr.startTime)) {
     return {
-      prayer: 'Isha',
-      window: isha,
-      statusText: 'Late Night / Pre-Fajr',
+      prayer: 'Fajr',
+      window: fajr,
+      statusText: 'Upcoming Fajr Prayer',
       isFridayJumuahWindow: false,
     };
   }
@@ -100,9 +99,54 @@ export function detectCurrentActivePrayer(
   return {
     prayer: 'Zohar',
     window: zohar,
-    statusText: isFriday ? "Jumu'ah / Zohar Window" : 'Dhuha / Zohar Window',
+    statusText: isFriday ? "Upcoming Jumu'ah / Zohar" : 'Upcoming Zohar Prayer',
     isFridayJumuahWindow: isFriday,
   };
+}
+
+/**
+ * Given a mosque's verified prayer timings and the current 24h time, returns the best
+ * prayer slot to highlight on nearby Masjid cards:
+ * - Uses the currently active prayer if its Jamaat is upcoming, starting soon, or happening now.
+ * - If the current prayer's Jamaat at this Masjid has already passed (e.g., Zohar ended at 1:30 PM
+ *   and it is now 2:30 PM), automatically rolls forward to the next upcoming prayer with a timing
+ *   (Asr -> Maghrib -> Isha -> Fajr) so cards never stay stuck on an old passed Zohar timing!
+ */
+export function selectBestMasjidPrayer(
+  currentTime24: string,
+  activePrayer: PrayerName,
+  timings: Record<PrayerName, { azaan: string | null; jamaat: string | null; isVerified: boolean }>,
+  jamaatDurationMin = 10
+): { prayer: PrayerName; rolledForward: boolean } {
+  const order: PrayerName[] = ['Fajr', 'Zohar', 'Asr', 'Maghrib', 'Isha'];
+  const nowMin = timeToMinutes(currentTime24);
+  const activeTiming = timings[activePrayer];
+
+  if (!activeTiming?.jamaat) {
+    return { prayer: activePrayer, rolledForward: false };
+  }
+
+  const activeJamaatMin = timeToMinutes(activeTiming.jamaat);
+  // Keep active prayer while Jamaat hasn't ended yet (or within active Fajr pre-sunrise)
+  if (nowMin <= activeJamaatMin + jamaatDurationMin) {
+    return { prayer: activePrayer, rolledForward: false };
+  }
+
+  // Active prayer's Jamaat has already finished -> advance to the next upcoming prayer today
+  const startIdx = order.indexOf(activePrayer);
+  for (let i = startIdx + 1; i < order.length; i++) {
+    const nextP = order[i];
+    const nextTiming = timings[nextP];
+    if (nextTiming?.jamaat) {
+      const nextJamaatMin = timeToMinutes(nextTiming.jamaat);
+      if (nowMin <= nextJamaatMin + jamaatDurationMin) {
+        return { prayer: nextP, rolledForward: true };
+      }
+    }
+  }
+
+  // After Isha Jamaat has passed late at night, keep Isha if before midnight, else Fajr
+  return { prayer: activePrayer, rolledForward: false };
 }
 
 /**

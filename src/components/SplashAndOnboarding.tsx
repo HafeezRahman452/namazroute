@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Bell,
   Building2,
-  Check,
   CheckCircle2,
   Clock,
   Compass,
@@ -21,6 +20,7 @@ import {
   User,
 } from 'lucide-react';
 import { BismillahSplashScreen } from './BismillahSplashScreen';
+import { LiveTravelSimulatorIntro } from './LiveTravelSimulatorIntro';
 import { AuthSuccessPayload } from './AuthModal';
 import { auth, authFetch, clearSessionToken, setSessionToken, signInWithGoogle } from '../lib/firebase';
 import { UserAlarmInfo, UserIftarSettingsInfo, UserProfile } from '../types/masjid';
@@ -38,7 +38,7 @@ export interface SelectedLocationPreset {
 }
 
 interface SplashAndOnboardingProps {
-  initialStep?: 'splash' | 'onboarding' | 'choice' | 'auth' | 'permission';
+  initialStep?: 'splash' | 'simulator' | 'onboarding' | 'choice' | 'auth' | 'permission';
   currentUser?: UserProfile | null;
   onComplete: (location: SelectedLocationPreset) => void;
   onAuthSuccess: (payload: AuthSuccessPayload) => void;
@@ -172,10 +172,14 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
   onClearChoice,
 }) => {
   const [phase, setPhase] = useState<
-    'splash' | 'onboarding' | 'choice' | 'auth' | 'forgot' | 'recover' | 'permission'
+    'splash' | 'simulator' | 'onboarding' | 'choice' | 'auth' | 'forgot' | 'recover' | 'permission'
   >(initialStep);
   const [slideIndex, setSlideIndex] = useState(0);
   const [cameFromAuth, setCameFromAuth] = useState(false);
+
+  useEffect(() => {
+    setPhase(initialStep);
+  }, [initialStep]);
 
   // Auto-advance onboarding slides every 3.5s when Next is not clicked
   useEffect(() => {
@@ -222,9 +226,6 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
   // Screen 05: Location setup state
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
-  const [notifGranted, setNotifGranted] = useState<boolean>(
-    typeof Notification !== 'undefined' && Notification.permission === 'granted'
-  );
   const [manualQuery, setManualQuery] = useState('');
   const [manualPlaces, setManualPlaces] = useState<
     Array<{ displayName: string; area: string; city: string; lat: number; lng: number }>
@@ -510,16 +511,6 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
     );
   };
 
-  const handleEnableNotifications = async () => {
-    if (typeof Notification === 'undefined') return;
-    try {
-      const result = await Notification.requestPermission();
-      setNotifGranted(result === 'granted');
-    } catch {
-      // Ignore permission errors in restricted iframes
-    }
-  };
-
   const handleSearchManualPlace = async (e: React.FormEvent) => {
     e.preventDefault();
     if (manualQuery.trim().length < 2) return;
@@ -541,7 +532,25 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
   // 1. BISMILLAH LOADING SPLASH SCREEN
   // =========================================================================
   if (phase === 'splash') {
-    return <BismillahSplashScreen onFinished={() => setPhase('onboarding')} />;
+    return <BismillahSplashScreen onFinished={() => setPhase('simulator')} />;
+  }
+
+  // =========================================================================
+  // 1.5 LIVE TRAVEL SIMULATOR INTRO (Shows new users how the app works live)
+  // =========================================================================
+  if (phase === 'simulator') {
+    return (
+      <LiveTravelSimulatorIntro
+        onContinue={() => {
+          setSlideIndex(0);
+          setPhase('onboarding');
+        }}
+        onSkip={() => {
+          setSlideIndex(0);
+          setPhase('onboarding');
+        }}
+      />
+    );
   }
 
   // =========================================================================
@@ -568,7 +577,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
                 if (slideIndex > 0) {
                   setSlideIndex((prev) => prev - 1);
                 } else {
-                  setPhase('splash');
+                  setPhase('simulator');
                 }
               }}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-[#083424] dark:text-emerald-100 hover:bg-emerald-900/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
@@ -660,7 +669,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
         dir="ltr"
         className="safe-top safe-bottom flex min-h-dvh w-full flex-col items-center justify-center bg-[#F3F5F4] dark:bg-slate-950 px-4 py-6 sm:px-6"
       >
-        <div className="onboarding-pattern-rose flex min-h-[min(680px,90dvh)] w-full max-w-md flex-col justify-between rounded-[2rem] border border-slate-200/90 dark:border-slate-800 px-6 pt-5 pb-7 shadow-[0_20px_50px_-20px_rgba(15,23,42,0.18)]">
+        <div className="screen-pattern-mihrab flex min-h-[min(680px,90dvh)] w-full max-w-md flex-col justify-between rounded-[2rem] border border-[#C8D3CD] dark:border-emerald-900/60 px-6 pt-5 pb-7 shadow-[0_20px_50px_-20px_rgba(15,23,42,0.18)]">
           <div>
             <div className="flex items-center justify-between">
               <button
@@ -722,13 +731,11 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
               </p>
             </button>
 
-            {/* Option 2: Register a Masjid */}
+            {/* Option 2: Register a Masjid (opens Masjid Registration directly — requires account creation) */}
             <button
               type="button"
               onClick={() => {
                 onChooseRegisterMasjid();
-                setCameFromAuth(false);
-                setPhase('permission');
               }}
               className="group flex w-full flex-col rounded-2xl bg-[#063827] hover:bg-[#042A1D] dark:bg-emerald-800 dark:hover:bg-emerald-700 p-5 text-left text-white shadow-[0_14px_30px_-12px_rgba(6,56,39,0.55)] transition-all active:scale-[0.99] cursor-pointer"
             >
@@ -750,7 +757,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2.5 text-center">
+          <div className="space-y-2 text-center">
             <p className="text-xs text-[#4E5E56] dark:text-slate-300">
               Already registered?{' '}
               <button
@@ -769,18 +776,9 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
                 Login with Email or Mobile
               </button>
             </p>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClearChoice?.();
-                setCameFromAuth(false);
-                setPhase('permission');
-              }}
-              className="min-h-[36px] text-xs font-semibold text-slate-500 hover:text-[#063827] dark:text-slate-400 dark:hover:text-emerald-300 transition-colors cursor-pointer"
-            >
-              Continue as Guest →
-            </button>
+            <p className="text-[11px] text-[#55635C] dark:text-slate-400">
+              Sign in or create a free account to continue.
+            </p>
           </div>
         </div>
       </div>
@@ -1420,8 +1418,8 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
       dir="ltr"
       className="safe-top safe-bottom flex min-h-dvh w-full flex-col items-center justify-center bg-[#F3F5F4] dark:bg-slate-950 px-4 py-6"
     >
-      <div className="onboarding-pattern-sage w-full max-w-md rounded-3xl border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6 shadow-xl">
-        {/* Top Navigation Row: Back Button */}
+      <div className="screen-pattern-compass w-full max-w-md rounded-[2rem] border border-[#C8D3CD] dark:border-emerald-900/60 p-5 sm:p-6 shadow-xl">
+        {/* Top Navigation Row: Circular Back Button */}
         <div className="flex items-center justify-between">
           <button
             type="button"
@@ -1434,26 +1432,26 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
                 setPhase('choice');
               }
             }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 -ml-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+            aria-label="Back"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-[#C8D3CD] dark:border-emerald-900 bg-white/90 dark:bg-[#0C1F19] text-[#141A17] dark:text-white hover:bg-[#F6F2E9] transition-colors cursor-pointer"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Back</span>
+            <ArrowLeft className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
-          <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+          <span className="text-xs font-semibold text-[#55635C] dark:text-slate-400">
             Location Setup
           </span>
         </div>
 
         {/* Account Connected Confirmation Banner */}
         {signedInSummary && (
-          <div className="mt-2 flex items-start gap-2.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/90 dark:bg-emerald-950/50 px-3.5 py-2.5">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-[#86EFAC] dark:border-emerald-800/70 bg-[#86EFAC]/20 dark:bg-emerald-950/50 px-3.5 py-2.5">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#063B2C] dark:text-emerald-400" />
             <div className="min-w-0 text-xs">
-              <p className="font-semibold text-emerald-900 dark:text-emerald-200 truncate">
+              <p className="font-bold text-[#063B2C] dark:text-emerald-200 truncate">
                 Account ready: {signedInSummary}
               </p>
               {recentAuthNote?.recoveryCode && (
-                <p className="mt-0.5 text-[11px] text-emerald-800/90 dark:text-emerald-300/90">
+                <p className="mt-0.5 text-[11px] text-[#063B2C]/85 dark:text-emerald-300/90">
                   Save Recovery Code:{' '}
                   <span className="font-mono-tabular font-bold">{recentAuthNote.recoveryCode}</span>
                 </p>
@@ -1462,51 +1460,38 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
           </div>
         )}
 
-        {/* Focused Visual Header */}
-        <div className="mt-3 flex flex-col items-center text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-100 dark:ring-emerald-900/60">
-            <LocateFixed className="h-7 w-7" aria-hidden="true" />
+        {/* Focused Radar Visual Header (Screenshot 4) */}
+        <div className="mt-4 flex flex-col items-center text-center">
+          <div className="relative flex h-24 w-24 items-center justify-center">
+            <span className="absolute inset-0 rounded-full border border-[#C8D3CD]/70 dark:border-emerald-900/60" />
+            <span className="absolute inset-2.5 rounded-full border border-dashed border-[#C8D3CD] dark:border-emerald-800/70" />
+            <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[#FDE4C8] dark:bg-amber-950/80 text-[#3B2610] dark:text-[#F3C46B]">
+              <LocateFixed className="h-7 w-7" aria-hidden="true" />
+            </div>
           </div>
-          <h2 className="font-display-serif mt-3.5 text-xl font-bold tracking-tight text-[#082E20] dark:text-white [text-wrap:balance]">
-            Enable Location
+          <h2 className="font-display-serif mt-4 text-2xl font-bold leading-tight tracking-tight text-[#141A17] dark:text-white [text-wrap:balance]">
+            Please enable your location to find nearby Masjids.
           </h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Find nearby Masjids &amp; local prayer times.
+          <p className="mt-2 max-w-[310px] text-xs leading-relaxed text-[#55635C] dark:text-slate-400">
+            GPS detects your current area, city, and timezone to calculate exact nearby Masjid distances and local Iftar timings.
           </p>
         </div>
 
-        {/* Primary & Secondary Actions */}
-        <div className="mt-5 space-y-2.5">
+        {/* Primary Action: Enable Location (Alerts option lives calmly on Home Screen) */}
+        <div className="mt-5">
           <button
             type="button"
             onClick={handleEnableGps}
             disabled={gpsLoading}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#063827] hover:bg-[#042A1D] dark:bg-emerald-600 dark:hover:bg-emerald-500 px-4 py-3 text-sm font-bold text-white shadow-sm active:scale-[0.99] disabled:opacity-60 transition-all cursor-pointer whitespace-nowrap"
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#063B2C] hover:bg-[#042C21] px-4 py-3 text-sm font-bold text-white shadow-sm active:scale-[0.99] disabled:opacity-60 transition-all cursor-pointer whitespace-nowrap"
           >
             <Navigation className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{gpsLoading ? 'Detecting Location...' : 'Enable GPS Location'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleEnableNotifications}
-            className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              notifGranted
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-            }`}
-          >
-            {notifGranted ? (
-              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span>{notifGranted ? 'Prayer & Iftar Alerts On' : 'Allow Prayer & Iftar Alerts'}</span>
+            <span>{gpsLoading ? 'Detecting Location...' : 'Enable Location'}</span>
           </button>
         </div>
 
         {gpsError && (
-          <p className="mt-3 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/90 dark:bg-amber-950/40 px-3.5 py-2.5 text-center text-xs font-medium text-amber-800 dark:text-amber-300">
+          <p className="mt-3 rounded-xl border border-[#E6DEC8] dark:border-amber-900/60 bg-[#FEF6EB] dark:bg-amber-950/40 px-3.5 py-2.5 text-center text-xs font-medium text-[#9A6B16] dark:text-amber-300">
             {gpsError}
           </p>
         )}

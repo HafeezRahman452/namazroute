@@ -121,6 +121,135 @@
   background-size: 46px 46px;
 }
 
+/* ============================================================================
+   PER-SCREEN SUBTLE ISLAMIC GEOMETRIC PATTERNS (Matches User Reference Screens)
+   Soft, small-tile crisp vector art on pure white (#FFFFFF) & dark heritage green
+   ============================================================================ */
+
+/* 1. Arches — Masjid Details & Duplicate Masjid Found */
+.screen-pattern-arches {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='76' viewBox='0 0 64 76'%3E%3Cg fill='none' stroke='%237b8c7c' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpath d='M10 76V34C10 20 20 11 32 5C44 11 54 20 54 34V76'/%3E%3Cpath d='M18 76V38C18 27 24 20 32 15C40 20 46 27 46 38V76' stroke-opacity='0.09'/%3E%3Ccircle cx='32' cy='2' r='1.8' stroke='%23b59b5c' stroke-opacity='0.16'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 76px;
+}
+
+/* 2. Mihrab — Choose Account Type & Jumu'ah / Notices */
+.screen-pattern-mihrab {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='76' viewBox='0 0 64 76'%3E%3Cg fill='none' stroke='%236c8778' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpath d='M10 74V32C10 20 20 12 32 6C44 12 54 20 54 32V74'/%3E%3Cpath d='M32 22L40 32L32 42L24 32Z' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3Ccircle cx='32' cy='32' r='2.5' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 76px;
+}
+
+/* 3. Waves — Nearby Masjids / Home / Map List */
+.screen-pattern-waves {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='44' viewBox='0 0 64 44'%3E%3Cg fill='none' stroke='%238c9b8e' stroke-opacity='0.14' stroke-width='0.9'%3E%3Cpath d='M0 24C16 24 16 10 32 10C48 10 48 24 64 24'/%3E%3Ccircle cx='32' cy='30' r='2.2' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3Ccircle cx='0' cy='10' r='1.8'/%3E%3Ccircle cx='64' cy='10' r='1.8'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 44px;
+}
+
+/* 4. Bells — Alarms & Reminders */
+.screen-pattern-bells {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='66' height='66' viewBox='0 0 66 66'%3E%3Cg fill='none' stroke='%23829186' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpath d='M33 15C25 15 21 21 21 29V37L17 42H49L45 37V29C45 21 41 15 33 15Z'/%3E%3Cpath d='M29 45C30 47.5 36 47.5 37 45'/%3E%3Cpath d='M56 50Q58 54 62 56Q58 58 56 62Q54 58 50 56Q54 54 56 50Z' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 66px 66px;
+}
+
+/* 5. Lanterns & Crescents — Iftar Time & Alarm / Taraweeh Schedule */
+.screen-pattern-lanterns {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72' viewBox='0 0 72 72'%3E%3Cg fill='none' stroke='%23899688' stroke-opacity='0.14' stroke-width='0.9'%3E%3Cpath d='M20 0V14M13 21L20 14L27 21V37L20 42L13 37Z'/%3E%3Cpath d='M54 18A10 10 0 1 0 54 36A7.5 7.5 0 1 1 54 18Z' stroke='%23b89b5e' stroke-opacity='0.17'/%3E%3Cpath d='M38 50Q40 54 44 56Q40 58 38 62Q36 58 32 56Q36 54 38 50Z' stroke='%23b89b5e' stroke-opacity='0.15'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 72px 72px;
+}
+
+/* 6. Hexagons — Report Incorrect Info */
+.screen-pattern-hexagons {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='64' viewBox='0 0 56 64'%3E%3Cg fill='none' stroke='%23889689' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpolygon points='28,4 50,16 50,48 28,60 6,48 6,16'/%3E%3Cpolygon points='28,12 42,20 42,44 28,52 14,44 14,20' stroke='%23b89b5e' stroke-opacity='0.12'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 56px 64px;
+}
+
+/* 7. Mosque Domes — Register a Masjid */
+.screen-pattern-domes {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='76' viewBox='0 0 68 76'%3E%3Cg fill='none' stroke='%23788f82' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpath d='M34 12C22 18 16 28 16 40V68H52V40C52 28 46 18 34 12Z'/%3E%3Cpath d='M26 68V48C26 42 30 38 34 36C38 38 42 42 42 48V68' stroke='%23b89b5e' stroke-opacity='0.14'/%3E%3Cpath d='M10 10Q12 13 15 15Q12 17 10 20Q8 17 5 15Q8 13 10 10Z' stroke='%23b89b5e' stroke-opacity='0.15'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 68px 76px;
+}
+
+/* 8. Octagons — Access Restricted (2/2 Full) */
+.screen-pattern-octagons {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%238c998f' stroke-opacity='0.13' stroke-width='0.9'%3E%3Crect x='14' y='14' width='36' height='36' rx='4'/%3E%3Crect x='16' y='16' width='32' height='32' rx='4' transform='rotate(45 32 32)' stroke='%23b89b5e' stroke-opacity='0.12'/%3E%3Ccircle cx='32' cy='32' r='7'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+}
+
+/* 9. Eid Scalloped Waves & Stars — Eid Prayer Venues */
+.screen-pattern-eid-stars {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='60' viewBox='0 0 68 60'%3E%3Cg fill='none' stroke='%238a998c' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpath d='M0 16Q17 2 34 16T68 16'/%3E%3Cpath d='M34 26Q37 36 46 39Q37 42 34 52Q31 42 22 39Q31 36 34 26Z' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 68px 60px;
+}
+
+/* 10. Concentric Diamonds — Masjid Events */
+.screen-pattern-diamonds {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' viewBox='0 0 60 60'%3E%3Cg fill='none' stroke='%23849488' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpolygon points='30,5 55,30 30,55 5,30'/%3E%3Cpolygon points='30,13 47,30 30,47 13,30' stroke='%23b89b5e' stroke-opacity='0.13'/%3E%3Ccircle cx='30' cy='30' r='3'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 60px 60px;
+}
+
+/* 11. Open Books — Daily Madarsa */
+.screen-pattern-books {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='66' height='64' viewBox='0 0 66 64'%3E%3Cg fill='none' stroke='%237e9183' stroke-opacity='0.13' stroke-width='0.9'%3E%3Cpath d='M33 26C26 22 18 22 13 25V46C18 43 26 43 33 47C40 43 48 43 53 46V25C48 22 40 22 33 26Z'/%3E%3Cpath d='M33 26V47'/%3E%3Ccircle cx='33' cy='14' r='2.5' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 66px 64px;
+}
+
+/* 12. Compass Circles — Facilities & Location */
+.screen-pattern-compass {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='62' height='62' viewBox='0 0 62 62'%3E%3Cg fill='none' stroke='%23869488' stroke-opacity='0.13' stroke-width='0.9'%3E%3Ccircle cx='31' cy='31' r='20' stroke-dasharray='4 4'/%3E%3Ccircle cx='31' cy='31' r='11'/%3E%3Cpath d='M0 31H6M56 31H62M31 0V6M31 56V62' stroke='%23b89b5e' stroke-opacity='0.18'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 62px 62px;
+}
+
+/* 13. Overlapping Circles — Members & Account */
+.screen-pattern-circles {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='58' viewBox='0 0 64 58'%3E%3Cg fill='none' stroke='%238a988c' stroke-opacity='0.13' stroke-width='0.9'%3E%3Ccircle cx='24' cy='30' r='14'/%3E%3Ccircle cx='40' cy='30' r='14' stroke='%23b89b5e' stroke-opacity='0.13'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 58px;
+}
+
+/* 14. 8-Point Rub el Hizb — Super Admin Dashboard */
+.screen-pattern-rub {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%237d8f82' stroke-opacity='0.13' stroke-width='0.9'%3E%3Crect x='16' y='16' width='32' height='32'/%3E%3Crect x='16' y='16' width='32' height='32' transform='rotate(45 32 32)'/%3E%3Ccircle cx='32' cy='32' r='8' stroke='%23b89b5e' stroke-opacity='0.15'/%3E%3Ccircle cx='32' cy='32' r='2.5' stroke='%23b89b5e' stroke-opacity='0.18'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+}
+
+/* 15. Crescent Circles Grid — Members & Audit Logs */
+.screen-pattern-crescents {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23839387' stroke-opacity='0.13' stroke-width='0.9'%3E%3Ccircle cx='32' cy='32' r='13'/%3E%3Cpath d='M35 23A8 8 0 1 0 35 41A6.5 6.5 0 1 1 35 23Z' stroke='%23b89b5e' stroke-opacity='0.16'/%3E%3Cpath d='M0 32H14M50 32H64M32 0V14M32 50V64' stroke-dasharray='3 4' stroke-opacity='0.09'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+}
+
+/* Dark mode variants for all screen patterns */
+.dark .screen-pattern-arches,
+.dark .screen-pattern-mihrab,
+.dark .screen-pattern-waves,
+.dark .screen-pattern-bells,
+.dark .screen-pattern-lanterns,
+.dark .screen-pattern-hexagons,
+.dark .screen-pattern-domes,
+.dark .screen-pattern-octagons,
+.dark .screen-pattern-eid-stars,
+.dark .screen-pattern-diamonds,
+.dark .screen-pattern-books,
+.dark .screen-pattern-compass,
+.dark .screen-pattern-circles,
+.dark .screen-pattern-rub,
+.dark .screen-pattern-crescents {
+  background-color: #081712;
+}
+
 @keyframes bismillah-rtl-reveal {
   0% {
     clip-path: inset(0 0 0 100%);

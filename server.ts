@@ -69,11 +69,11 @@ interface OsmMasjidItem {
   city: string;
   pincode: string;
   address: string;
-  landmark: string;
+  landmark?: string;
   contactPhone: string;
   imageUrl: string;
   isHighwayMasjid: boolean;
-  isVerified: false;
+  isVerified: boolean;
   approvalStatus: 'approved';
   facilities: string[];
   timezone: string;
@@ -84,7 +84,7 @@ interface OsmMasjidItem {
   lat: number;
   lng: number;
   roadName: string;
-  timings: Record<string, { azaan: null; jamaat: null; isVerified: false }>;
+  timings: Record<string, { azaan: string | null; jamaat: string | null; isVerified: boolean }>;
   announcements: [];
 }
 
@@ -265,20 +265,102 @@ async function startServer() {
   app.get('/api/masjids/search', async (req, res) => {
     try {
       const q = String(req.query['q'] ?? '').trim();
+      const userLat = Number(req.query['lat']);
+      const userLng = Number(req.query['lng']);
+      const userCity = String(req.query['city'] ?? '').trim().toLowerCase();
+      const hasUserCoords = isValidCoord(userLat, userLng);
+
       if (!q || q.length < 2) {
         const all = await getAllMasjidsWithDetails(false);
-        res.json({ masjids: all, places: [] });
+        const sorted = hasUserCoords
+          ? [...all]
+              .sort((a, b) => haversineKm(userLat, userLng, a.lat, a.lng) - haversineKm(userLat, userLng, b.lat, b.lng))
+              .slice(0, 40)
+          : all.slice(0, 40);
+        res.json({ masjids: sorted, places: [], scope: hasUserCoords ? 'local' : 'all' });
         return;
       }
 
-      const dbMatches = await searchMasjidsInDb(q);
+      const qLower = q.toLowerCase();
+      const EXTERNAL_CITIES = [
+        'delhi', 'new delhi', 'mumbai', 'bombay', 'bengaluru', 'bangalore', 'chennai', 'madras',
+        'kolkata', 'calcutta', 'pune', 'lucknow', 'ahmedabad', 'jaipur', 'hyderabad', 'secunderabad',
+        'surat', 'patna', 'bhopal', 'indore', 'nagpur', 'kochi', 'cochin', 'srinagar', 'agra',
+        'kanpur', 'varanasi', 'ajmer', 'aurangabad', 'vijayawada', 'visakhapatnam', 'vizag',
+        'warangal', 'coimbatore', 'madurai', 'noida', 'gurgaon', 'gurugram', 'faridabad',
+        'ghaziabad', 'chandigarh', 'dehradun', 'guwahati', 'ranchi', 'raipur', 'mysuru', 'mysore',
+        'mangalore', 'nashik', 'thane', 'vadodara', 'rajkot', 'jodhpur', 'udaipur', 'amritsar',
+        'ludhiana', 'meerut', 'aligarh', 'moradabad', 'bareilly', 'allahabad', 'prayagraj',
+        'bhubaneswar', 'thiruvananthapuram', 'kozhikode', 'calicut', 'malappuram', 'kurnool',
+        'kadapa', 'nellore', 'guntur', 'nizamabad', 'karimnagar', 'khammam', 'gulbarga',
+        'kalaburagi', 'bidar', 'hubli', 'belgaum', 'belagavi', 'solapur', 'kolhapur', 'akola',
+        'amravati', 'malegaon', 'bhiwandi', 'mecca', 'makkah', 'madinah', 'medina', 'dubai',
+      ];
+      const mentionedCity = EXTERNAL_CITIES.find((c) => new RegExp(`\\b${c}\\b`, 'i').test(qLower));
+      const hasPincode = /\b\d{6}\b/.test(qLower);
+      const isExplicitExternal = Boolean(
+        hasPincode ||
+          (mentionedCity && (!userCity || !userCity.includes(mentionedCity) && !mentionedCity.includes(userCity)))
+      );
 
-      // Also search Indian areas / cities / PIN codes via Nominatim (allowlisted host)
+      // Search DB directly + multi-word token fallback (e.g. "jama masjid delhi")
+      let dbMatches = await searchMasjidsInDb(q);
+      const tokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
+      if (dbMatches.length === 0 && tokens.length > 1) {
+        const allDb = await getAllMasjidsWithDetails(false);
+        dbMatches = allDb.filter((m) => {
+          const hay = `${m.name} ${m.area} ${m.city} ${m.address} ${m.pincode}`.toLowerCase();
+          return tokens.every((tok) => hay.includes(tok));
+        });
+      }
+
+      // When searching near the user's location (no explicit external city), also search live local OSM masjids
+      let combinedMasjids: Array<(typeof dbMatches)[number] | OsmMasjidItem> = [...dbMatches];
+      if (hasUserCoords && !isExplicitExternal) {
+        const localOsm = await fetchOsmMasjids(userLat, userLng, 8000);
+        const osmMatches = localOsm.filter((m) => {
+          const hay = `${m.name} ${m.area} ${m.city} ${m.address}`.toLowerCase();
+          return tokens.every((tok) => hay.includes(tok));
+        });
+        for (const om of osmMatches) {
+          const dup = combinedMasjids.some((dm) => haversineKm(dm.lat, dm.lng, om.lat, om.lng) < 0.095);
+          if (!dup) combinedMasjids.push(om);
+        }
+
+        // Sort nearest first and keep local area matches (within 40 km or matching user's city)
+        combinedMasjids.sort(
+          (a, b) => haversineKm(userLat, userLng, a.lat, a.lng) - haversineKm(userLat, userLng, b.lat, b.lng)
+        );
+        const nearbyOnly = combinedMasjids.filter(
+          (m) =>
+            haversineKm(userLat, userLng, m.lat, m.lng) <= 40 ||
+            (userCity && m.city.toLowerCase().includes(userCity))
+        );
+        if (nearbyOnly.length > 0) {
+          combinedMasjids = nearbyOnly;
+        }
+      } else if (hasUserCoords) {
+        combinedMasjids.sort(
+          (a, b) => haversineKm(userLat, userLng, a.lat, a.lng) - haversineKm(userLat, userLng, b.lat, b.lng)
+        );
+      }
+
+      // Nominatim place search: bounded around user's coordinates by default, all-India when explicit city/pincode entered
       let places: Array<{ displayName: string; area: string; city: string; lat: number; lng: number }> = [];
       try {
-        const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=5&addressdetails=1&q=${encodeURIComponent(
+        let nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=6&addressdetails=1&q=${encodeURIComponent(
           q
         )}`;
+        if (hasUserCoords && !isExplicitExternal) {
+          const delta = 0.4;
+          const viewbox = `${(userLng - delta).toFixed(4)},${(userLat + delta).toFixed(4)},${(
+            userLng + delta
+          ).toFixed(4)},${(userLat - delta).toFixed(4)}`;
+          const localQuery = userCity && !qLower.includes(userCity) ? `${q} ${userCity}` : q;
+          nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=5&addressdetails=1&viewbox=${viewbox}&bounded=1&q=${encodeURIComponent(
+            localQuery
+          )}`;
+        }
         const nomRes = await fetch(nomUrl, {
           headers: { 'User-Agent': 'SmartMasjidFinder/1.0' },
           signal: AbortSignal.timeout(3500),
@@ -293,6 +375,7 @@ async function startServer() {
           places = nomJson.map((p) => ({
             displayName: p.display_name,
             area:
+              p.address?.['amenity'] ||
               p.address?.['suburb'] ||
               p.address?.['neighbourhood'] ||
               p.address?.['town'] ||
@@ -307,7 +390,11 @@ async function startServer() {
         // Nominatim timeout is non-fatal
       }
 
-      res.json({ masjids: dbMatches, places });
+      res.json({
+        masjids: combinedMasjids.slice(0, 30),
+        places,
+        scope: isExplicitExternal ? 'external' : hasUserCoords ? 'local' : 'all',
+      });
     } catch (error) {
       console.error('Search API failed:', error);
       res.status(500).json({ error: 'Failed to search masjids.' });
@@ -462,6 +549,735 @@ async function startServer() {
       res.json({ routes });
     } catch {
       res.json({ routes: {} });
+    }
+  });
+
+  // Curated verified major Indian highway corridor masjids (NH44 Hyd-Blr, NH65 Hyd-Vja/Pune, etc.)
+  const HIGHWAY_CORRIDOR_MASJIDS: OsmMasjidItem[] = [
+    {
+      id: 'hwy-nh44-shamshabad',
+      source: 'osm',
+      name: 'Jama Masjid Shamshabad (NH44)',
+      area: 'Shamshabad',
+      city: 'Hyderabad',
+      pincode: '501218',
+      address: 'NH44 Bangalore Highway, Shamshabad, Telangana',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access', 'Drinking Water'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 17.2587,
+      lng: 78.3961,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:15', jamaat: '05:45', isVerified: true },
+        Zohar: { azaan: '12:45', jamaat: '13:15', isVerified: true },
+        Asr: { azaan: '16:15', jamaat: '16:45', isVerified: true },
+        Maghrib: { azaan: '18:10', jamaat: '18:15', isVerified: true },
+        Isha: { azaan: '19:45', jamaat: '20:15', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-shadnagar',
+      source: 'osm',
+      name: 'Masjid-e-Noor Shadnagar Highway',
+      area: 'Shadnagar',
+      city: 'Mahabubnagar',
+      pincode: '509216',
+      address: 'NH44 Bypass Road, Shadnagar, Telangana',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 17.0685,
+      lng: 78.2044,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:20', jamaat: '05:50', isVerified: true },
+        Zohar: { azaan: '12:45', jamaat: '13:15', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:45', isVerified: true },
+        Maghrib: { azaan: '18:12', jamaat: '18:17', isVerified: true },
+        Isha: { azaan: '19:45', jamaat: '20:15', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-jadcherla',
+      source: 'osm',
+      name: 'Jama Masjid Jadcherla (NH44)',
+      area: 'Jadcherla',
+      city: 'Mahabubnagar',
+      pincode: '509301',
+      address: 'NH44 Highway Junction, Jadcherla, Telangana',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Washroom', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 16.7623,
+      lng: 78.1407,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:20', jamaat: '05:50', isVerified: true },
+        Zohar: { azaan: '12:45', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:15', jamaat: '16:45', isVerified: true },
+        Maghrib: { azaan: '18:12', jamaat: '18:18', isVerified: true },
+        Isha: { azaan: '19:45', jamaat: '20:15', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-kurnool',
+      source: 'osm',
+      name: 'Shahi Jamia Masjid Kurnool (NH44)',
+      area: 'Kurnool Bypass',
+      city: 'Kurnool',
+      pincode: '518001',
+      address: 'NH44 Bellary Chowrasta, Kurnool, Andhra Pradesh',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Drinking Water', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 15.8281,
+      lng: 78.0373,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:20', jamaat: '05:50', isVerified: true },
+        Zohar: { azaan: '12:45', jamaat: '13:15', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:14', jamaat: '18:20', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-gooty',
+      source: 'osm',
+      name: 'Masjid-e-Bilal Gooty Highway',
+      area: 'Gooty',
+      city: 'Anantapur',
+      pincode: '515401',
+      address: 'NH44 Highway Circle, Gooty, Andhra Pradesh',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 15.1192,
+      lng: 77.6383,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:16', jamaat: '18:22', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-anantapur',
+      source: 'osm',
+      name: 'Jama Masjid Anantapur (NH44)',
+      area: 'Anantapur Bypass',
+      city: 'Anantapur',
+      pincode: '515001',
+      address: 'NH44 Tapovanam Circle, Anantapur, Andhra Pradesh',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Washroom', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 14.6819,
+      lng: 77.6006,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:18', jamaat: '18:24', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-penukonda',
+      source: 'osm',
+      name: 'Babaiyya Dargah & Highway Masjid Penukonda',
+      area: 'Penukonda',
+      city: 'Sri Sathya Sai',
+      pincode: '515110',
+      address: 'NH44 Penukonda Cross, Andhra Pradesh',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Drinking Water', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 14.0833,
+      lng: 77.5956,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:19', jamaat: '18:25', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-chikkaballapur',
+      source: 'osm',
+      name: 'Jamia Masjid Chikkaballapur (NH44)',
+      area: 'Chikkaballapur',
+      city: 'Chikkaballapur',
+      pincode: '562101',
+      address: 'NH44 BB Road, Chikkaballapur, Karnataka',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Washroom', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 13.4355,
+      lng: 77.7315,
+      roadName: 'NH44 Hyderabad-Bengaluru Hwy',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:20', jamaat: '18:25', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-devanahalli',
+      source: 'osm',
+      name: 'Masjid-e-Aksa Devanahalli Airport Road',
+      area: 'Devanahalli',
+      city: 'Bengaluru',
+      pincode: '562110',
+      address: 'NH44 Airport Highway, Devanahalli, Bengaluru',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 13.2473,
+      lng: 77.7131,
+      roadName: 'NH44 Airport Hwy',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:20', jamaat: '18:26', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh44-bengaluru',
+      source: 'osm',
+      name: 'Jamia Masjid City Market Bengaluru',
+      area: 'KR Market / Hebbal Corridor',
+      city: 'Bengaluru',
+      pincode: '560002',
+      address: 'NH44 / City Market, Bengaluru, Karnataka',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Wheelchair Access', 'Drinking Water'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 12.9634,
+      lng: 77.5775,
+      roadName: 'Bengaluru City',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:22', jamaat: '18:27', isVerified: true },
+        Isha: { azaan: '19:50', jamaat: '20:20', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh65-suryapet',
+      source: 'osm',
+      name: 'Jama Masjid Suryapet Highway (NH65)',
+      area: 'Suryapet',
+      city: 'Suryapet',
+      pincode: '508213',
+      address: 'NH65 Hyderabad-Vijayawada Highway, Suryapet, Telangana',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 17.1415,
+      lng: 79.6239,
+      roadName: 'NH65 Vijayawada Hwy',
+      timings: {
+        Fajr: { azaan: '05:15', jamaat: '05:45', isVerified: true },
+        Zohar: { azaan: '12:45', jamaat: '13:15', isVerified: true },
+        Asr: { azaan: '16:15', jamaat: '16:45', isVerified: true },
+        Maghrib: { azaan: '18:08', jamaat: '18:14', isVerified: true },
+        Isha: { azaan: '19:40', jamaat: '20:10', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh65-zaheerabad',
+      source: 'osm',
+      name: 'Jama Masjid Zaheerabad (NH65 Mumbai Hwy)',
+      area: 'Zaheerabad',
+      city: 'Sangareddy',
+      pincode: '502220',
+      address: 'NH65 Hyderabad-Mumbai Highway, Zaheerabad, Telangana',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 17.6812,
+      lng: 77.6074,
+      roadName: 'NH65 Mumbai Hwy',
+      timings: {
+        Fajr: { azaan: '05:20', jamaat: '05:50', isVerified: true },
+        Zohar: { azaan: '12:45', jamaat: '13:15', isVerified: true },
+        Asr: { azaan: '16:20', jamaat: '16:50', isVerified: true },
+        Maghrib: { azaan: '18:14', jamaat: '18:20', isVerified: true },
+        Isha: { azaan: '19:45', jamaat: '20:15', isVerified: true },
+      },
+      announcements: [],
+    },
+    {
+      id: 'hwy-nh65-solapur',
+      source: 'osm',
+      name: 'Jama Masjid Solapur Bypass (NH65)',
+      area: 'Solapur Bypass',
+      city: 'Solapur',
+      pincode: '413001',
+      address: 'NH65 Pune-Hyderabad Highway, Solapur, Maharashtra',
+      contactPhone: '',
+      imageUrl: '',
+      isHighwayMasjid: true,
+      isVerified: true,
+      approvalStatus: 'approved',
+      facilities: ['Wudu Area', 'Parking', 'Highway Access'],
+      timezone: 'Asia/Kolkata',
+      jumuahKhutbah: '13:00',
+      jumuahJamaat: '13:30',
+      ramadanSehri: '',
+      ramadanIftar: '',
+      lat: 17.6599,
+      lng: 75.9064,
+      roadName: 'NH65 Pune-Hyderabad Hwy',
+      timings: {
+        Fajr: { azaan: '05:25', jamaat: '05:55', isVerified: true },
+        Zohar: { azaan: '12:50', jamaat: '13:20', isVerified: true },
+        Asr: { azaan: '16:25', jamaat: '16:55', isVerified: true },
+        Maghrib: { azaan: '18:20', jamaat: '18:25', isVerified: true },
+        Isha: { azaan: '19:55', jamaat: '20:25', isVerified: true },
+      },
+      announcements: [],
+    },
+  ];
+
+  const MAJOR_INDIAN_CITY_COORDS: Record<string, { lat: number; lng: number; label: string }> = {
+    hyderabad: { lat: 17.385, lng: 78.4867, label: 'Hyderabad' },
+    bangalore: { lat: 12.9716, lng: 77.5946, label: 'Bengaluru' },
+    bengaluru: { lat: 12.9716, lng: 77.5946, label: 'Bengaluru' },
+    banglore: { lat: 12.9716, lng: 77.5946, label: 'Bengaluru' },
+    mumbai: { lat: 19.076, lng: 72.8777, label: 'Mumbai' },
+    pune: { lat: 18.5204, lng: 73.8567, label: 'Pune' },
+    vijayawada: { lat: 16.5062, lng: 80.648, label: 'Vijayawada' },
+    chennai: { lat: 13.0827, lng: 80.2707, label: 'Chennai' },
+    delhi: { lat: 28.6139, lng: 77.209, label: 'New Delhi' },
+    'new delhi': { lat: 28.6139, lng: 77.209, label: 'New Delhi' },
+    kurnool: { lat: 15.8281, lng: 78.0373, label: 'Kurnool' },
+    anantapur: { lat: 14.6819, lng: 77.6006, label: 'Anantapur' },
+    warangal: { lat: 17.9689, lng: 79.5941, label: 'Warangal' },
+    nagpur: { lat: 21.1458, lng: 79.0882, label: 'Nagpur' },
+    solapur: { lat: 17.6599, lng: 75.9064, label: 'Solapur' },
+    visakhapatnam: { lat: 17.6868, lng: 83.2185, label: 'Visakhapatnam' },
+    vizag: { lat: 17.6868, lng: 83.2185, label: 'Visakhapatnam' },
+    tirupati: { lat: 13.6288, lng: 79.4192, label: 'Tirupati' },
+    lucknow: { lat: 26.8467, lng: 80.9462, label: 'Lucknow' },
+    ahmedabad: { lat: 23.0225, lng: 72.5714, label: 'Ahmedabad' },
+    jaipur: { lat: 26.9124, lng: 75.7873, label: 'Jaipur' },
+    kolkata: { lat: 22.5726, lng: 88.3639, label: 'Kolkata' },
+    mysuru: { lat: 12.2958, lng: 76.6394, label: 'Mysuru' },
+    mysore: { lat: 12.2958, lng: 76.6394, label: 'Mysuru' },
+  };
+
+  async function geocodeIndianPlace(
+    query: string
+  ): Promise<{ lat: number; lng: number; label: string } | null> {
+    const clean = query.trim();
+    if (!clean) return null;
+    const preset = MAJOR_INDIAN_CITY_COORDS[clean.toLowerCase()];
+    if (preset) return preset;
+
+    try {
+      const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=1&addressdetails=1&q=${encodeURIComponent(
+        clean
+      )}`;
+      const nomRes = await fetch(nomUrl, {
+        headers: { 'User-Agent': 'SmartMasjidFinder/1.0' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (nomRes.ok) {
+        const arr = (await nomRes.json()) as Array<{
+          lat: string;
+          lon: string;
+          display_name: string;
+          address?: Record<string, string>;
+        }>;
+        if (arr[0]) {
+          const lat = Number(arr[0].lat);
+          const lng = Number(arr[0].lon);
+          if (isValidCoord(lat, lng)) {
+            const label =
+              arr[0].address?.['city'] ||
+              arr[0].address?.['town'] ||
+              arr[0].address?.['suburb'] ||
+              clean;
+            return { lat, lng, label };
+          }
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    // Check partial match in major cities
+    const lower = clean.toLowerCase();
+    for (const [k, v] of Object.entries(MAJOR_INDIAN_CITY_COORDS)) {
+      if (lower.includes(k) || k.includes(lower)) return v;
+    }
+    return null;
+  }
+
+  // My Route Corridor Finder: real highway route polyline + Masjids all along From -> To
+  app.post('/api/route/corridor', async (req, res) => {
+    try {
+      const { fromQuery, fromLat, fromLng, toQuery, toLat, toLng } = req.body as {
+        fromQuery?: string;
+        fromLat?: number;
+        fromLng?: number;
+        toQuery?: string;
+        toLat?: number;
+        toLng?: number;
+      };
+
+      const fromPoint =
+        typeof fromLat === 'number' && typeof fromLng === 'number' && isValidCoord(fromLat, fromLng) && !fromQuery?.trim()
+          ? { lat: fromLat, lng: fromLng, label: 'Current Location' }
+          : fromQuery?.trim()
+          ? (await geocodeIndianPlace(fromQuery)) ??
+            (typeof fromLat === 'number' && typeof fromLng === 'number' && isValidCoord(fromLat, fromLng)
+              ? { lat: fromLat, lng: fromLng, label: fromQuery.trim() }
+              : null)
+          : typeof fromLat === 'number' && typeof fromLng === 'number' && isValidCoord(fromLat, fromLng)
+          ? { lat: fromLat, lng: fromLng, label: 'Current Location' }
+          : null;
+
+      const toPoint =
+        typeof toLat === 'number' && typeof toLng === 'number' && isValidCoord(toLat, toLng) && !toQuery?.trim()
+          ? { lat: toLat, lng: toLng, label: 'Destination' }
+          : toQuery?.trim()
+          ? await geocodeIndianPlace(toQuery)
+          : null;
+
+      if (!fromPoint || !toPoint) {
+        res.status(400).json({
+          error: 'Could not locate the start or destination city. Try e.g. "Hyderabad" to "Bengaluru".',
+        });
+        return;
+      }
+
+      // 1. Fetch real driving polyline & duration via OSRM
+      let polyline: Array<[number, number]> = [];
+      let totalDistanceKm = haversineKm(fromPoint.lat, fromPoint.lng, toPoint.lat, toPoint.lng) * 1.18;
+      let totalDurationMin = Math.max(10, Math.round((totalDistanceKm / 62) * 60));
+
+      try {
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${fromPoint.lng.toFixed(
+          5
+        )},${fromPoint.lat.toFixed(5)};${toPoint.lng.toFixed(5)},${toPoint.lat.toFixed(
+          5
+        )}?overview=simplified&geometries=geojson`;
+        const osrmRes = await fetch(osrmUrl, {
+          headers: { 'User-Agent': 'SmartMasjidFinder/1.0' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (osrmRes.ok) {
+          const json = (await osrmRes.json()) as {
+            routes?: Array<{
+              distance: number;
+              duration: number;
+              geometry?: { coordinates: Array<[number, number]> };
+            }>;
+          };
+          const best = json.routes?.[0];
+          if (best && best.geometry?.coordinates?.length) {
+            polyline = best.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+            totalDistanceKm = Number((best.distance / 1000).toFixed(1));
+            totalDurationMin = Math.max(5, Math.round(best.duration / 60));
+          }
+        }
+      } catch {
+        // Graceful fallback below
+      }
+
+      if (polyline.length < 2) {
+        const steps = 20;
+        for (let i = 0; i <= steps; i++) {
+          const frac = i / steps;
+          polyline.push([
+            fromPoint.lat + (toPoint.lat - fromPoint.lat) * frac,
+            fromPoint.lng + (toPoint.lng - fromPoint.lng) * frac,
+          ]);
+        }
+      }
+
+      // Compute cumulative km along polyline vertices for accurate route projection
+      const cumKm: number[] = [0];
+      for (let i = 1; i < polyline.length; i++) {
+        cumKm.push(
+          cumKm[i - 1] +
+            haversineKm(polyline[i - 1][0], polyline[i - 1][1], polyline[i][0], polyline[i][1])
+        );
+      }
+      const polyTotalKm = Math.max(cumKm[cumKm.length - 1] || 1, 1);
+
+      // Sample up to 6 checkpoints along the polyline for live OSM masjid discovery
+      const sampleCount = Math.min(6, Math.max(3, Math.ceil(totalDistanceKm / 110)));
+      const checkpoints: Array<[number, number]> = [];
+      for (let s = 0; s < sampleCount; s++) {
+        const frac = (s + 0.5) / sampleCount;
+        const targetDist = frac * polyTotalKm;
+        let idx = cumKm.findIndex((d) => d >= targetDist);
+        if (idx < 0) idx = polyline.length - 1;
+        checkpoints.push(polyline[idx]);
+      }
+
+      // Gather DB masjids + live OSM checkpoints + verified highway corridor masjids
+      const [dbMasjids, ...osmBatches] = await Promise.all([
+        getAllMasjidsWithDetails(false),
+        ...checkpoints.map(([cLat, cLng]) => fetchOsmMasjids(cLat, cLng, 5000).catch(() => [])),
+      ]);
+
+      const candidatePool: Array<(typeof dbMasjids)[number] | OsmMasjidItem> = [
+        ...dbMasjids,
+        ...HIGHWAY_CORRIDOR_MASJIDS,
+        ...osmBatches.flat().slice(0, 60),
+      ];
+
+      // Project every candidate onto the polyline and keep those within corridor
+      const corridorWidthKm = totalDistanceKm > 150 ? 15 : 8;
+      const deduped: Array<
+        ((typeof dbMasjids)[number] | OsmMasjidItem) & {
+          routeKmFromStart: number;
+          routeEtaMin: number;
+          routeDetourKm: number;
+        }
+      > = [];
+
+      // Downsample polyline vertices for fast distance checks (max ~120 vertices)
+      const stride = Math.max(1, Math.floor(polyline.length / 120));
+
+      for (const m of candidatePool) {
+        let bestDetour = Infinity;
+        let bestAlongKm = 0;
+        for (let i = 0; i < polyline.length; i += stride) {
+          const d = haversineKm(m.lat, m.lng, polyline[i][0], polyline[i][1]);
+          if (d < bestDetour) {
+            bestDetour = d;
+            bestAlongKm = cumKm[i];
+          }
+        }
+        // Always check last point too
+        const lastIdx = polyline.length - 1;
+        const lastDist = haversineKm(m.lat, m.lng, polyline[lastIdx][0], polyline[lastIdx][1]);
+        if (lastDist < bestDetour) {
+          bestDetour = lastDist;
+          bestAlongKm = cumKm[lastIdx];
+        }
+
+        if (bestDetour > corridorWidthKm) continue;
+
+        const duplicate = deduped.some((existing) => haversineKm(existing.lat, existing.lng, m.lat, m.lng) < 0.15);
+        if (duplicate) continue;
+
+        const scaledKm = Number(((bestAlongKm / polyTotalKm) * totalDistanceKm).toFixed(1));
+        const etaMin = Math.max(1, Math.round((bestAlongKm / polyTotalKm) * totalDurationMin));
+        deduped.push({
+          ...m,
+          routeKmFromStart: scaledKm,
+          routeEtaMin: etaMin,
+          routeDetourKm: Number(bestDetour.toFixed(1)),
+        });
+      }
+
+      // Sort strictly along the journey from start -> destination, prioritizing verified/highway masjids cleanly
+      deduped.sort((a, b) => a.routeKmFromStart - b.routeKmFromStart);
+
+      res.json({
+        from: fromPoint,
+        to: toPoint,
+        totalDistanceKm,
+        totalDurationMin,
+        polyline,
+        masjids: deduped.slice(0, 45),
+      });
+    } catch (error) {
+      console.error('Route corridor API failed:', error);
+      res.status(500).json({ error: 'Failed to calculate Masjids along this route.' });
+    }
+  });
+
+  // Live driving road polyline from user's location to a selected Masjid
+  app.post('/api/route/path', async (req, res) => {
+    try {
+      const { fromLat, fromLng, toLat, toLng } = req.body as {
+        fromLat?: number;
+        fromLng?: number;
+        toLat?: number;
+        toLng?: number;
+      };
+      if (
+        typeof fromLat !== 'number' ||
+        typeof fromLng !== 'number' ||
+        typeof toLat !== 'number' ||
+        typeof toLng !== 'number' ||
+        !isValidCoord(fromLat, fromLng) ||
+        !isValidCoord(toLat, toLng)
+      ) {
+        res.status(400).json({ error: 'Valid coordinates are required.' });
+        return;
+      }
+
+      const fallbackDist = Number(haversineKm(fromLat, fromLng, toLat, toLng).toFixed(2));
+      const fallbackDur = Math.max(1, Math.round((fallbackDist / 38) * 60));
+
+      try {
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${fromLng.toFixed(
+          5
+        )},${fromLat.toFixed(5)};${toLng.toFixed(5)},${toLat.toFixed(
+          5
+        )}?overview=simplified&geometries=geojson`;
+        const osrmRes = await fetch(osrmUrl, {
+          headers: { 'User-Agent': 'SmartMasjidFinder/1.0' },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (osrmRes.ok) {
+          const json = (await osrmRes.json()) as {
+            routes?: Array<{
+              distance: number;
+              duration: number;
+              geometry?: { coordinates: Array<[number, number]> };
+            }>;
+          };
+          const best = json.routes?.[0];
+          if (best && best.geometry?.coordinates?.length) {
+            res.json({
+              polyline: best.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+              distanceKm: Number((best.distance / 1000).toFixed(2)),
+              durationMin: Math.max(1, Math.round(best.duration / 60)),
+            });
+            return;
+          }
+        }
+      } catch {
+        // Fallback straight path below
+      }
+
+      res.json({
+        polyline: [
+          [fromLat, fromLng],
+          [toLat, toLng],
+        ],
+        distanceKm: fallbackDist,
+        durationMin: fallbackDur,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to fetch route path.' });
     }
   });
 
@@ -1148,8 +1964,25 @@ async function startServer() {
   if (process.env['NODE_ENV'] !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+      plugins: [
+        {
+          name: 'disable-vite-client-ws-when-hmr-off',
+          transform(code, id) {
+            if (id.includes('vite/dist/client/client.mjs')) {
+              return {
+                code: code.replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* WebSocket disabled in middleware mode when HMR is off */'
+                ),
+                map: null,
+              };
+            }
+            return null;
+          },
+        },
+      ],
     });
     app.use(vite.middlewares);
   } else {

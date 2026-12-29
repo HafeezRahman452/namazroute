@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Crosshair,
   FileText,
@@ -107,6 +108,23 @@ const FACILITY_OPTIONS = [
 
 const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MADARSA_SUBJECTS = ['Quran', 'Qaida', 'Tajweed', 'Islamic Studies', 'Hifz', 'Urdu / Deeniyat'];
+
+const SECTION_PATTERNS: Record<SectionId, string> = {
+  dashboard: 'screen-pattern-waves',
+  profile: 'screen-pattern-arches',
+  location: 'screen-pattern-compass',
+  prayer_timings: 'screen-pattern-arches',
+  taraweeh: 'screen-pattern-lanterns',
+  eid_prayer: 'screen-pattern-eid-stars',
+  events: 'screen-pattern-diamonds',
+  madarsa: 'screen-pattern-books',
+  ramadan_iftar: 'screen-pattern-lanterns',
+  jumuah: 'screen-pattern-mihrab',
+  janaza: 'screen-pattern-mihrab',
+  notices: 'screen-pattern-mihrab',
+  facilities: 'screen-pattern-compass',
+  members_settings: 'screen-pattern-circles',
+};
 
 const NAV_ITEMS: Array<{
   id: SectionId;
@@ -426,53 +444,71 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
     return r || 'Member';
   };
 
+  const cardCls =
+    'rounded-[20px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/92 dark:bg-[#0C1F19]/92 p-5 shadow-xs backdrop-blur-[2px]';
+  const inputCls =
+    'mt-1 h-11 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/55 dark:bg-[#132922] px-3 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none';
+  const labelCls = 'block text-xs font-semibold text-[#55635C] dark:text-slate-300';
+  const primaryBtnCls =
+    'inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#063B2C] px-6 text-sm font-bold text-white shadow-xs hover:bg-[#042C21] disabled:opacity-60 transition-colors cursor-pointer';
+  const dangerIconBtnCls =
+    'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FCE2E0] text-[#B91C1C] hover:bg-[#F9CECA] transition-colors cursor-pointer';
+  const remainingParasCalc = Math.max(0, tarTotalParas - tarCompletedParas);
+
   return (
     <div
-      className="fixed inset-0 z-[1080] flex items-center justify-center bg-slate-900/65 p-0 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[1080] flex items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="masjid-admin-dash-title"
     >
-      <div className="safe-top safe-bottom flex h-full sm:h-[94dvh] w-full max-w-6xl flex-col overflow-hidden sm:rounded-3xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 shadow-2xl">
-        {/* TOP HEADER SUMMARY BAR */}
-        <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3.5">
+      <div className="safe-top safe-bottom flex h-full sm:h-[94dvh] w-full max-w-6xl flex-col overflow-hidden sm:rounded-[28px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#081712] shadow-2xl">
+        {/* TOP HERITAGE EMERALD HEADER */}
+        <header className="bg-[#063B2C] px-4 sm:px-6 py-4 text-white">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
+            <div className="flex items-start gap-3 min-w-0">
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Back"
-                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
               >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Back</span>
+                <ArrowLeft className="h-4.5 w-4.5" aria-hidden="true" />
               </button>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2
-                    id="masjid-admin-dash-title"
-                    className="truncate text-base sm:text-lg font-bold text-slate-900 dark:text-white"
-                  >
-                    {data ? data.masjid.name : 'Masjid Management Dashboard'}
-                  </h2>
                   {data && (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                      <ShieldCheck className="h-3.5 w-3.5" />
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/14 px-2.5 py-0.5 text-[11px] font-bold text-emerald-100">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#86EFAC]" />
                       {roleLabel(data.loggedInRole)}
                     </span>
                   )}
                   {data && (
-                    <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono-tabular text-xs font-bold text-slate-700 dark:text-slate-200">
-                      Member Slots: {data.slotsUsed}/{data.slotsMax}
+                    <span className="rounded-full bg-[#F3C46B]/18 px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold text-[#F3C46B]">
+                      Slots: {data.slotsUsed}/{data.slotsMax}
+                    </span>
+                  )}
+                  {data && (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        data.masjid.isVerified
+                          ? 'bg-[#86EFAC] text-[#063B2C]'
+                          : 'bg-white/15 text-amber-200'
+                      }`}
+                    >
+                      {data.masjid.isVerified ? 'Verified' : 'Pending Verification'}
                     </span>
                   )}
                 </div>
+                <h2
+                  id="masjid-admin-dash-title"
+                  className="mt-1.5 truncate font-display-serif text-lg sm:text-2xl font-bold text-white"
+                >
+                  {data ? data.masjid.name : 'Masjid Management Dashboard'}
+                </h2>
                 {data && (
-                  <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                    {data.masjid.address || `${data.masjid.area}, ${data.masjid.city}`} · Status:{' '}
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                      {data.masjid.isVerified ? 'Verified' : 'Pending Verification'}
-                    </span>
+                  <p className="mt-0.5 truncate text-xs text-emerald-100/80">
+                    {data.masjid.address || `${data.masjid.area}, ${data.masjid.city}`}
                   </p>
                 )}
               </div>
@@ -483,7 +519,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                 type="button"
                 onClick={() => void loadDashboard()}
                 aria-label="Refresh dashboard"
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -491,7 +527,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                 type="button"
                 onClick={onClose}
                 aria-label="Close Masjid Dashboard"
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 cursor-pointer"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -499,10 +535,9 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
           </div>
         </header>
 
-        {/* BODY: SIDEBAR NAV + MAIN PANEL */}
+        {/* BODY: SIDEBAR NAV + PATTERNED MAIN PANEL */}
         <div className="flex flex-1 flex-col lg:flex-row overflow-hidden">
-          {/* Navigation Menu */}
-          <aside className="flex lg:w-60 shrink-0 gap-1 overflow-x-auto lg:flex-col lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5">
+          <aside className="flex lg:w-60 shrink-0 gap-1.5 overflow-x-auto lg:flex-col lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 p-2.5">
             {visibleNav.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
@@ -514,10 +549,10 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                     setSection(item.id);
                     setBanner(null);
                   }}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition-colors cursor-pointer ${
                     active
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-[#063B2C] text-white shadow-xs'
+                      : 'text-[#141A17] dark:text-slate-200 hover:bg-[#F6F2E9] dark:hover:bg-[#132922]'
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -527,15 +562,14 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
             })}
           </aside>
 
-          {/* Main Content Area */}
-          <main className="flex-1 overflow-y-auto p-5 space-y-5">
+          <main className={`flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 ${SECTION_PATTERNS[section]}`}>
             {banner && (
               <div
                 role="status"
                 className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-sm font-semibold ${
                   banner.type === 'success'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300'
-                    : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300'
+                    ? 'border-[#86EFAC] bg-[#86EFAC]/25 text-[#063B2C] dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200'
+                    : 'border-[#F5B7B1] bg-[#FCE2E0] text-[#B91C1C] dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200'
                 }`}
               >
                 {banner.type === 'success' ? (
@@ -547,24 +581,23 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
               </div>
             )}
 
-            {/* Inline Delete Confirmation Box */}
             {pendingDelete && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 p-4">
-                <p className="text-sm font-bold text-rose-800 dark:text-rose-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[#F5B7B1] dark:border-rose-800 bg-[#FCE2E0] dark:bg-rose-950/60 p-4">
+                <p className="text-sm font-bold text-[#B91C1C] dark:text-rose-200">
                   Confirm delete: &ldquo;{pendingDelete.label}&rdquo;? This cannot be undone.
                 </p>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setPendingDelete(null)}
-                    className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="min-h-[38px] rounded-xl border border-[#C8D3CD] bg-white dark:bg-[#0C1F19] px-3.5 text-xs font-bold text-[#141A17] dark:text-slate-200 cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleConfirmDelete()}
-                    className="min-h-[38px] rounded-xl bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+                    className="min-h-[38px] rounded-xl bg-[#B91C1C] px-4 text-xs font-bold text-white hover:bg-rose-800 cursor-pointer"
                   >
                     Yes, Delete
                   </button>
@@ -573,7 +606,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
             )}
 
             {loading && !data ? (
-              <div className="py-12 text-center text-sm font-semibold text-slate-500">
+              <div className="py-12 text-center text-sm font-semibold text-[#55635C] dark:text-slate-400">
                 Loading Masjid dashboard...
               </div>
             ) : !data ? null : (
@@ -581,89 +614,198 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                 {/* 1. DASHBOARD OVERVIEW */}
                 {section === 'dashboard' && (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                        <p className="text-xs font-semibold text-slate-500">Today&apos;s Timings</p>
-                        <div className="mt-2 space-y-1 text-xs">
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                      <div className={`${cardCls} lg:col-span-5`}>
+                        <div className="flex items-center justify-between">
+                          <h3 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                            Today&apos;s Timings
+                          </h3>
+                          {canAccess('prayer_timings') && (
+                            <button
+                              type="button"
+                              onClick={() => setSection('prayer_timings')}
+                              className="text-xs font-bold text-[#063B2C] dark:text-[#F3C46B] hover:underline cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-3 divide-y divide-[#E6DEC8]/70 dark:divide-emerald-900/40 text-xs">
                           {PRAYERS.map((p) => (
-                            <div key={p} className="flex justify-between">
-                              <span className="font-semibold text-slate-700 dark:text-slate-300">{p}</span>
-                              <span className="font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                                {data.masjid.timings[p]?.jamaat
-                                  ? formatTime12h(data.masjid.timings[p].jamaat!)
-                                  : 'Not Set'}
+                            <div key={p} className="flex items-center justify-between py-2">
+                              <span className="font-bold text-[#141A17] dark:text-slate-200">
+                                {p === 'Asr' ? 'Asar' : p}
                               </span>
+                              <div className="flex items-center gap-3 font-mono-tabular">
+                                <span className="text-[#55635C] dark:text-slate-400">
+                                  {data.masjid.timings[p]?.azaan
+                                    ? formatTime12h(data.masjid.timings[p].azaan!)
+                                    : '—'}
+                                </span>
+                                <span className="font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                                  {data.masjid.timings[p]?.jamaat
+                                    ? formatTime12h(data.masjid.timings[p].jamaat!)
+                                    : 'Not Set'}
+                                </span>
+                              </div>
                             </div>
                           ))}
                         </div>
                       </div>
 
-                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
-                        <p className="text-xs font-semibold text-slate-500">Taraweeh &amp; Para Progress</p>
-                        {data.masjid.taraweeh ? (
-                          <>
-                            <p className="text-xl font-bold text-emerald-700 dark:text-emerald-400">
-                              Para {data.masjid.taraweeh.todayPara} / {data.masjid.taraweeh.totalParas}
+                      <div className="grid grid-cols-2 gap-3 lg:col-span-7">
+                        <button
+                          type="button"
+                          onClick={() => canAccess('taraweeh') && setSection('taraweeh')}
+                          className={`${cardCls} text-left hover:border-[#063B2C] transition-colors cursor-pointer`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-[#F3C46B]">
+                              <Moon className="h-4.5 w-4.5" />
+                            </span>
+                            <ChevronRight className="h-4 w-4 text-[#55635C]" />
+                          </div>
+                          <p className="mt-3 text-xs font-semibold text-[#55635C] dark:text-slate-400">
+                            Taraweeh
+                          </p>
+                          {data.masjid.taraweeh ? (
+                            <>
+                              <p className="mt-0.5 font-mono-tabular text-lg font-bold text-[#063B2C] dark:text-white">
+                                Para {data.masjid.taraweeh.todayPara}/{data.masjid.taraweeh.totalParas}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[#55635C] dark:text-slate-400">
+                                {data.masjid.taraweeh.remainingParas} left ·{' '}
+                                {formatTime12h(data.masjid.taraweeh.taraweehTime)}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="mt-1 text-xs font-bold text-[#141A17] dark:text-slate-200">
+                              Not configured
                             </p>
-                            <p className="text-xs text-slate-600 dark:text-slate-300">
-                              Completed: {data.masjid.taraweeh.completedParas} · Remaining:{' '}
-                              {data.masjid.taraweeh.remainingParas}
-                            </p>
-                            <p className="text-xs text-slate-500">
-                              Time: {formatTime12h(data.masjid.taraweeh.taraweehTime)}
-                            </p>
-                          </>
-                        ) : (
-                          <p className="text-xs text-slate-500">Not configured yet.</p>
-                        )}
-                      </div>
+                          )}
+                        </button>
 
-                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1.5">
-                        <p className="text-xs font-semibold text-slate-500">Active Records</p>
-                        <p className="text-xs text-slate-700 dark:text-slate-300">
-                          Upcoming Events:{' '}
-                          <strong className="font-mono-tabular">{data.masjid.events?.length ?? 0}</strong>
-                        </p>
-                        <p className="text-xs text-slate-700 dark:text-slate-300">
-                          Eid Venues:{' '}
-                          <strong className="font-mono-tabular">{data.masjid.eidVenues?.length ?? 0}</strong>
-                        </p>
-                        <p className="text-xs text-slate-700 dark:text-slate-300">
-                          Active Notices:{' '}
-                          <strong className="font-mono-tabular">{data.masjid.notices?.length ?? 0}</strong>
-                        </p>
-                        <p className="text-xs text-slate-700 dark:text-slate-300">
-                          Daily Madarsa:{' '}
-                          <strong>{data.masjid.madarsa?.isActive ? 'Active' : 'Not Set'}</strong>
-                        </p>
-                        <p className="text-xs text-amber-700 dark:text-amber-400 font-semibold">
-                          Pending User Reports: {data.pendingReports.length}
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => canAccess('madarsa') && setSection('madarsa')}
+                          className={`${cardCls} text-left hover:border-[#063B2C] transition-colors cursor-pointer`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-[#F3C46B]">
+                              <BookOpen className="h-4.5 w-4.5" />
+                            </span>
+                            <ChevronRight className="h-4 w-4 text-[#55635C]" />
+                          </div>
+                          <p className="mt-3 text-xs font-semibold text-[#55635C] dark:text-slate-400">
+                            Daily Madarsa
+                          </p>
+                          <p className="mt-0.5 font-display-serif text-lg font-bold text-[#063B2C] dark:text-white">
+                            {data.masjid.madarsa?.isActive ? 'Active' : 'Not Set'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#55635C] dark:text-slate-400">
+                            {data.masjid.madarsa?.isActive
+                              ? `${formatTime12h(data.masjid.madarsa.startTime)} – ${formatTime12h(data.masjid.madarsa.endTime)}`
+                              : 'Tap to configure'}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => canAccess('events') && setSection('events')}
+                          className={`${cardCls} text-left hover:border-[#063B2C] transition-colors cursor-pointer`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] dark:bg-[#132922] text-[#9A6B16] dark:text-[#F3C46B]">
+                              <CalendarDays className="h-4.5 w-4.5" />
+                            </span>
+                            <ChevronRight className="h-4 w-4 text-[#55635C]" />
+                          </div>
+                          <p className="mt-3 text-xs font-semibold text-[#55635C] dark:text-slate-400">
+                            Upcoming Events
+                          </p>
+                          <p className="mt-0.5 font-mono-tabular text-lg font-bold text-[#141A17] dark:text-white">
+                            {data.masjid.events?.length ?? 0} Active
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#55635C] dark:text-slate-400">
+                            {data.masjid.notices?.length ?? 0} notices posted
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => canAccess('eid_prayer') && setSection('eid_prayer')}
+                          className={`${cardCls} text-left hover:border-[#063B2C] transition-colors cursor-pointer`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-[#F3C46B]">
+                              <Sparkles className="h-4.5 w-4.5" />
+                            </span>
+                            <ChevronRight className="h-4 w-4 text-[#55635C]" />
+                          </div>
+                          <p className="mt-3 text-xs font-semibold text-[#55635C] dark:text-slate-400">
+                            Eid Prayer
+                          </p>
+                          <p className="mt-0.5 font-mono-tabular text-lg font-bold text-[#141A17] dark:text-white">
+                            {data.masjid.eidVenues?.length ?? 0} Venues
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-semibold text-[#9A6B16] dark:text-[#F3C46B]">
+                            {data.pendingReports.length} pending reports
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={cardCls}>
+                      <h3 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                        Manage Masjid
+                      </h3>
+                      <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+                        {visibleNav
+                          .filter((item) => item.id !== 'dashboard')
+                          .map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setSection(item.id)}
+                                className="flex items-center gap-2.5 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] px-3.5 py-3 text-left text-xs font-bold text-[#141A17] dark:text-white hover:border-[#063B2C] transition-colors cursor-pointer"
+                              >
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white dark:bg-[#0C1F19] text-[#063B2C] dark:text-[#F3C46B] shadow-2xs">
+                                  <Icon className="h-4 w-4" />
+                                </span>
+                                <span className="truncate">{item.label}</span>
+                              </button>
+                            );
+                          })}
                       </div>
                     </div>
 
                     {data.pendingReports.length > 0 && (
-                      <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/30 p-4 space-y-2">
-                        <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                      <div className="rounded-[20px] border border-[#E6DEC8] dark:border-amber-900/60 bg-[#F6F2E9] dark:bg-[#1A241E] p-4 space-y-2.5">
+                        <h3 className="font-display-serif text-base font-bold text-[#9A6B16] dark:text-[#F3C46B]">
                           Pending Timing Correction Reports ({data.pendingReports.length})
                         </h3>
                         {data.pendingReports.map((rep) => (
                           <div
                             key={rep.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white dark:bg-slate-900 p-3 text-xs border border-amber-200/70 dark:border-slate-800"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#C8D3CD] dark:border-emerald-900/50 bg-white dark:bg-[#0C1F19] p-3.5 text-xs"
                           >
-                            <div>
-                              <span className="font-bold text-slate-900 dark:text-white">
-                                {rep.prayerName}
+                            <div className="text-[#141A17] dark:text-slate-200">
+                              <span className="font-bold">{rep.prayerName}</span> — Suggested Azaan{' '}
+                              <span className="font-mono-tabular font-semibold">
+                                {formatTime12h(rep.suggestedAzaan)}
                               </span>{' '}
-                              — Suggested Azaan {formatTime12h(rep.suggestedAzaan)} / Jamaat{' '}
-                              {formatTime12h(rep.suggestedJamaat)}
+                              / Jamaat{' '}
+                              <span className="font-mono-tabular font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                                {formatTime12h(rep.suggestedJamaat)}
+                              </span>
                               {rep.notes ? ` · "${rep.notes}"` : ''}
                             </div>
                             <button
                               type="button"
                               onClick={() => setSection('prayer_timings')}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white cursor-pointer"
+                              className="rounded-xl bg-[#063B2C] px-3.5 py-1.5 font-bold text-white hover:bg-[#042C21] cursor-pointer"
                             >
                               Update in Timings
                             </button>
@@ -692,121 +834,97 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         contactPhone: profPhone,
                       });
                     }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                    className={`${cardCls} space-y-4`}
                   >
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                       My Masjid Profile &amp; Address
                     </h3>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Masjid Name *
-                        </label>
+                        <label className={labelCls}>Masjid Name *</label>
                         <input
                           required
                           value={profName}
                           onChange={(e) => setProfName(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Area / Locality *
-                        </label>
+                        <label className={labelCls}>Area / Locality *</label>
                         <input
                           required
                           value={profArea}
                           onChange={(e) => setProfArea(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Full Address *
-                        </label>
+                        <label className={labelCls}>Full Address *</label>
                         <input
                           required
                           value={profAddress}
                           onChange={(e) => setProfAddress(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          City
-                        </label>
+                        <label className={labelCls}>City</label>
                         <input
                           value={profCity}
                           onChange={(e) => setProfCity(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          District
-                        </label>
+                        <label className={labelCls}>District</label>
                         <input
                           value={profDistrict}
                           onChange={(e) => setProfDistrict(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          State
-                        </label>
+                        <label className={labelCls}>State</label>
                         <input
                           value={profState}
                           onChange={(e) => setProfState(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          PIN Code
-                        </label>
+                        <label className={labelCls}>PIN Code</label>
                         <input
                           value={profPincode}
                           onChange={(e) => setProfPincode(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Country
-                        </label>
+                        <label className={labelCls}>Country</label>
                         <input
                           value={profCountry}
                           onChange={(e) => setProfCountry(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Landmark
-                        </label>
+                        <label className={labelCls}>Landmark</label>
                         <input
                           value={profLandmark}
                           onChange={(e) => setProfLandmark(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Masjid Contact Phone
-                        </label>
+                        <label className={labelCls}>Masjid Contact Phone</label>
                         <input
                           value={profPhone}
                           onChange={(e) => setProfPhone(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                    >
+                    <button type="submit" disabled={saving} className={primaryBtnCls}>
                       <Check className="h-4 w-4" />
                       <span>{saving ? 'Saving...' : 'Save Masjid Profile'}</span>
                     </button>
@@ -824,21 +942,21 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         roadName: locRoad,
                       });
                     }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                    className={`${cardCls} space-y-4`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                           Manage Masjid GPS Coordinates
                         </h3>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
                           Timezone is automatically inferred for accurate local event expiry.
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={handleUseDeviceGps}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#C8D3CD] bg-[#F6F2E9] dark:bg-[#132922] px-3.5 text-xs font-bold text-[#063B2C] dark:text-[#F3C46B] hover:border-[#063B2C] cursor-pointer"
                       >
                         <LocateFixed className="h-4 w-4" />
                         <span>Use Current GPS</span>
@@ -847,48 +965,38 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Latitude *
-                        </label>
+                        <label className={labelCls}>Latitude *</label>
                         <input
                           type="number"
                           step="any"
                           required
                           value={locLat}
                           onChange={(e) => setLocLat(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Longitude *
-                        </label>
+                        <label className={labelCls}>Longitude *</label>
                         <input
                           type="number"
                           step="any"
                           required
                           value={locLng}
                           onChange={(e) => setLocLng(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Road / Street Name
-                        </label>
+                        <label className={labelCls}>Road / Street Name</label>
                         <input
                           value={locRoad}
                           onChange={(e) => setLocRoad(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                    >
+                    <button type="submit" disabled={saving} className={primaryBtnCls}>
                       <Crosshair className="h-4 w-4" />
                       <span>{saving ? 'Updating...' : 'Save GPS Location'}</span>
                     </button>
@@ -908,13 +1016,13 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           remarks: timingRemarks,
                         });
                       }}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                      className={`${cardCls} space-y-4`}
                     >
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                          Update 5 Daily Prayer Timings (Azaan &amp; Jamaat)
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                          Update 5 Daily Prayer Timings
                         </h3>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
                           Changes publish immediately to all users and are recorded in the timing audit trail.
                         </p>
                       </div>
@@ -923,12 +1031,12 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         {PRAYERS.map((p) => (
                           <div
                             key={p}
-                            className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 sm:grid-cols-3 sm:items-center"
+                            className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/75 dark:bg-[#132922] p-3.5 sm:grid-cols-3 sm:items-center"
                           >
-                            <div className="text-sm font-bold text-slate-900 dark:text-white">
+                            <div className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
                               {p === 'Asr' ? 'Asar' : p}
                             </div>
-                            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            <label className="flex flex-col gap-1 text-xs font-semibold text-[#55635C] dark:text-slate-300">
                               <span>Azaan Time ({formatTime12h(timingDraft[p].azaan)})</span>
                               <input
                                 type="time"
@@ -940,10 +1048,10 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                     [p]: { ...prev[p], azaan: e.target.value },
                                   }))
                                 }
-                                className="h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono-tabular text-sm font-semibold"
+                                className="h-11 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-3 font-mono-tabular text-sm font-semibold text-[#141A17] dark:text-white"
                               />
                             </label>
-                            <label className="flex flex-col gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            <label className="flex flex-col gap-1 text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
                               <span>Jamaat Time ({formatTime12h(timingDraft[p].jamaat)})</span>
                               <input
                                 type="time"
@@ -955,7 +1063,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                     [p]: { ...prev[p], jamaat: e.target.value },
                                   }))
                                 }
-                                className="h-11 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/40 px-3 font-mono-tabular text-sm font-bold text-emerald-900 dark:text-emerald-300"
+                                className="h-11 rounded-xl border border-[#063B2C]/50 dark:border-emerald-700 bg-white dark:bg-[#0C1F19] px-3 font-mono-tabular text-sm font-bold text-[#063B2C] dark:text-[#F3C46B]"
                               />
                             </label>
                           </div>
@@ -964,15 +1072,13 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                            Schedule Type
-                          </label>
+                          <label className={labelCls}>Schedule Type</label>
                           <select
                             value={scheduleType}
                             onChange={(e) =>
                               setScheduleType(e.target.value as 'daily' | 'weekly' | 'temporary')
                             }
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           >
                             <option value="daily">Daily Schedule</option>
                             <option value="weekly">Weekly Schedule</option>
@@ -980,51 +1086,45 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                            Effective Date (Optional)
-                          </label>
+                          <label className={labelCls}>Effective Date (Optional)</label>
                           <input
                             type="date"
                             value={effectiveDate}
                             onChange={(e) => setEffectiveDate(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                            Remarks (Optional)
-                          </label>
+                          <label className={labelCls}>Remarks (Optional)</label>
                           <input
                             placeholder="e.g. Summer shift"
                             value={timingRemarks}
                             onChange={(e) => setTimingRemarks(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                       </div>
 
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Check className="h-4.5 w-4.5" />
                         <span>{saving ? 'Saving Timings...' : 'Save & Publish Prayer Timings'}</span>
                       </button>
                     </form>
 
                     {/* Timing Audit History */}
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-                      <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                        <History className="h-4 w-4 text-emerald-600" />
+                    <div className={`${cardCls} space-y-3`}>
+                      <h4 className="flex items-center gap-2 font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                        <History className="h-4 w-4 text-[#063B2C] dark:text-[#F3C46B]" />
                         <span>Recent Timing Change History</span>
                       </h4>
                       {data.timingHistory.length === 0 ? (
-                        <p className="text-xs text-slate-500">No timing updates logged yet.</p>
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
+                          No timing updates logged yet.
+                        </p>
                       ) : (
                         <div className="overflow-x-auto">
                           <table className="w-full text-left text-xs">
-                            <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                            <thead className="border-b border-[#E6DEC8] dark:border-emerald-900/50 text-[#55635C] dark:text-slate-400">
                               <tr>
                                 <th className="py-2 pr-3">Prayer</th>
                                 <th className="py-2 pr-3">Previous</th>
@@ -1032,18 +1132,22 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                 <th className="py-2">Updated By</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            <tbody className="divide-y divide-[#E6DEC8]/60 dark:divide-emerald-900/40">
                               {data.timingHistory.slice(0, 12).map((h) => (
                                 <tr key={h.id}>
-                                  <td className="py-2 pr-3 font-semibold">{h.prayerName}</td>
-                                  <td className="py-2 pr-3 font-mono-tabular text-slate-500">
+                                  <td className="py-2.5 pr-3 font-bold text-[#141A17] dark:text-white">
+                                    {h.prayerName}
+                                  </td>
+                                  <td className="py-2.5 pr-3 font-mono-tabular text-[#55635C] dark:text-slate-400">
                                     {h.oldAzaan ? formatTime12h(h.oldAzaan) : '—'} /{' '}
                                     {h.oldJamaat ? formatTime12h(h.oldJamaat) : '—'}
                                   </td>
-                                  <td className="py-2 pr-3 font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
+                                  <td className="py-2.5 pr-3 font-mono-tabular font-bold text-[#063B2C] dark:text-[#F3C46B]">
                                     {formatTime12h(h.newAzaan)} / {formatTime12h(h.newJamaat)}
                                   </td>
-                                  <td className="py-2 text-slate-500">{h.changedByRole}</td>
+                                  <td className="py-2.5 text-[#55635C] dark:text-slate-400">
+                                    {h.changedByRole}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>
@@ -1057,6 +1161,34 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                 {/* 5. TARAWEEH MANAGEMENT & DAILY PARA PROGRESS */}
                 {section === 'taraweeh' && (
                   <div className="space-y-4">
+                    {/* Dark Heritage Emerald 3-Stat Taraweeh Hero Banner */}
+                    <div className="grid grid-cols-3 gap-3 rounded-[20px] bg-[#063B2C] p-5 text-white shadow-md">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-100/75">
+                          Today&apos;s Para
+                        </p>
+                        <p className="mt-1 font-mono-tabular text-2xl sm:text-3xl font-bold text-white">
+                          {tarTodayPara}
+                        </p>
+                      </div>
+                      <div className="border-x border-white/15 px-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-100/75">
+                          Completed
+                        </p>
+                        <p className="mt-1 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#86EFAC]">
+                          {tarCompletedParas}
+                        </p>
+                      </div>
+                      <div className="pl-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-100/75">
+                          Remaining
+                        </p>
+                        <p className="mt-1 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#F3C46B]">
+                          {remainingParasCalc}
+                        </p>
+                      </div>
+                    </div>
+
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -1072,134 +1204,134 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           notes: tarNotes,
                         });
                       }}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                      className={`${cardCls} space-y-4`}
                     >
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                         Taraweeh Schedule &amp; Daily Para Progress
                       </h3>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Start Date</label>
+                          <label className={labelCls}>Start Date</label>
                           <input
                             type="date"
                             value={tarStartDate}
                             onChange={(e) => setTarStartDate(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Isha Jamaat Time</label>
+                          <label className={labelCls}>Isha Jamaat Time</label>
                           <input
                             type="time"
                             value={tarJamaatTime}
                             onChange={(e) => setTarJamaatTime(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                            className={`${inputCls} font-mono-tabular`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-emerald-700">Taraweeh Start Time</label>
+                          <label className="block text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                            Taraweeh Start Time
+                          </label>
                           <input
                             type="time"
                             value={tarTime}
                             onChange={(e) => setTarTime(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-emerald-300 bg-emerald-50/40 dark:bg-emerald-950/30 px-3 font-mono-tabular text-sm font-bold"
+                            className={`${inputCls} border-[#063B2C]/50 font-mono-tabular font-bold`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Imam / Hafiz Name</label>
+                          <label className={labelCls}>Imam / Hafiz Name</label>
                           <input
                             placeholder="e.g. Hafiz Maulana Abdul Rahman"
                             value={tarImam}
                             onChange={(e) => setTarImam(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Total Paras</label>
+                          <label className={labelCls}>Total Paras</label>
                           <input
                             type="number"
                             min={1}
                             max={30}
                             value={tarTotalParas}
                             onChange={(e) => setTarTotalParas(Number(e.target.value))}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                            className={`${inputCls} font-mono-tabular`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-emerald-700">Today&apos;s Para</label>
+                          <label className="block text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                            Today&apos;s Para
+                          </label>
                           <input
                             type="number"
                             min={0}
                             max={30}
                             value={tarTodayPara}
                             onChange={(e) => setTarTodayPara(Number(e.target.value))}
-                            className="mt-1 h-11 w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3 font-mono-tabular text-sm font-bold"
+                            className={`${inputCls} border-[#063B2C]/50 font-mono-tabular font-bold`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Completed Paras</label>
+                          <label className={labelCls}>Completed Paras</label>
                           <input
                             type="number"
                             min={0}
                             max={30}
                             value={tarCompletedParas}
                             onChange={(e) => setTarCompletedParas(Number(e.target.value))}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                            className={`${inputCls} font-mono-tabular`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Remaining Paras</label>
+                          <label className={labelCls}>Remaining Paras</label>
                           <input
                             disabled
-                            value={Math.max(0, tarTotalParas - tarCompletedParas)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/50 px-3 font-mono-tabular text-sm font-bold text-slate-600"
+                            value={remainingParasCalc}
+                            className="mt-1 h-11 w-full rounded-xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#081712] px-3 font-mono-tabular text-sm font-bold text-[#9A6B16] dark:text-[#F3C46B]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">
-                            Expected Khatam Date
-                          </label>
+                          <label className={labelCls}>Expected Khatam Date</label>
                           <input
                             type="date"
                             value={tarExpectedDate}
                             onChange={(e) => setTarExpectedDate(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div className="sm:col-span-3">
-                          <label className="block text-xs font-semibold text-slate-600">Notes</label>
+                          <label className={labelCls}>Notes</label>
                           <input
                             placeholder="e.g. Khatam-e-Quran Dua on 27th Night"
                             value={tarNotes}
                             onChange={(e) => setTarNotes(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                       </div>
 
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Check className="h-4 w-4" />
                         <span>{saving ? 'Updating...' : 'Save Taraweeh & Log Daily Para'}</span>
                       </button>
                     </form>
 
                     {data.taraweehProgress.length > 0 && (
-                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
-                        <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      <div className={`${cardCls} space-y-2.5`}>
+                        <h4 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
                           Daily Para Progress Log
                         </h4>
                         <div className="space-y-1.5 text-xs">
                           {data.taraweehProgress.slice(0, 8).map((p) => (
                             <div
                               key={p.id}
-                              className="flex justify-between rounded-xl bg-slate-50 dark:bg-slate-800/70 px-3 py-2"
+                              className="flex justify-between rounded-xl bg-[#F6F2E9] dark:bg-[#132922] px-3.5 py-2.5"
                             >
-                              <span className="font-mono-tabular font-semibold">{p.progressDate}</span>
-                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                              <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-slate-200">
+                                {p.progressDate}
+                              </span>
+                              <span className="font-bold text-[#063B2C] dark:text-[#F3C46B]">
                                 Para {p.paraNumber} ({p.completedParas} done · {p.remainingParas} left)
                               </span>
                             </div>
@@ -1232,27 +1364,27 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           setEidInstructions('');
                         }
                       }}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                      className={`${cardCls} space-y-4`}
                     >
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                        Add Eid Prayer Venue (Supports Multiple Venues &amp; Eidgahs)
+                      <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                        Add Eid Prayer Venue
                       </h3>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Eid Type</label>
+                          <label className={labelCls}>Eid Type</label>
                           <select
                             value={eidType}
                             onChange={(e) =>
                               setEidType(e.target.value as 'Eid-ul-Fitr' | 'Eid-ul-Adha')
                             }
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           >
                             <option value="Eid-ul-Fitr">Eid-ul-Fitr</option>
                             <option value="Eid-ul-Adha">Eid-ul-Adha</option>
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Venue Type</label>
+                          <label className={labelCls}>Venue Type</label>
                           <select
                             value={eidVenueType}
                             onChange={(e) =>
@@ -1260,7 +1392,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                 e.target.value as 'Masjid' | 'Eidgah' | 'Open Ground' | 'Other'
                               )
                             }
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           >
                             <option value="Masjid">Masjid</option>
                             <option value="Eidgah">Eidgah</option>
@@ -1269,89 +1401,89 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Venue Name *</label>
+                          <label className={labelCls}>Venue Name *</label>
                           <input
                             required
                             value={eidVenueName}
                             onChange={(e) => setEidVenueName(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Venue Address *</label>
+                          <label className={labelCls}>Venue Address *</label>
                           <input
                             required
                             value={eidVenueAddress}
                             onChange={(e) => setEidVenueAddress(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Eid Date *</label>
+                          <label className={labelCls}>Eid Date *</label>
                           <input
                             type="date"
                             required
                             value={eidDate}
                             onChange={(e) => setEidDate(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-emerald-700">Prayer Time *</label>
+                          <label className="block text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                            Prayer Time *
+                          </label>
                           <input
                             type="time"
                             required
                             value={eidTime}
                             onChange={(e) => setEidTime(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3 font-mono-tabular text-sm font-bold"
+                            className={`${inputCls} border-[#063B2C]/50 font-mono-tabular font-bold`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Contact Number</label>
+                          <label className={labelCls}>Contact Number</label>
                           <input
                             value={eidContact}
                             onChange={(e) => setEidContact(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                            className={`${inputCls} font-mono-tabular`}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Instructions</label>
+                          <label className={labelCls}>Instructions</label>
                           <input
                             placeholder="e.g. Bring Janamaz, arrive 20 mins early"
                             value={eidInstructions}
                             onChange={(e) => setEidInstructions(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
                         <span>Add Eid Prayer Venue</span>
                       </button>
                     </form>
 
-                    {/* Existing Eid Venues */}
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {(data.masjid.eidVenues ?? []).map((v) => (
                         <div
                           key={v.id}
-                          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"
+                          className={`${cardCls} flex items-center justify-between gap-3 p-4`}
                         >
-                          <div className="text-xs">
-                            <p className="text-sm font-bold text-slate-900 dark:text-white">
-                              {v.eidType} · {v.venueName} ({v.venueType})
+                          <div className="text-xs space-y-0.5">
+                            <span className="inline-block rounded-full bg-[#F6F2E9] dark:bg-[#132922] px-2.5 py-0.5 text-[11px] font-bold text-[#9A6B16] dark:text-[#F3C46B]">
+                              {v.eidType} · {v.venueType}
+                            </span>
+                            <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                              {v.venueName}
                             </p>
-                            <p className="text-slate-600 dark:text-slate-300">
-                              Date: {v.eidDate} · Prayer Time:{' '}
-                              <strong className="text-emerald-700 dark:text-emerald-400">
+                            <p className="text-[#55635C] dark:text-slate-300">
+                              Date: <span className="font-mono-tabular">{v.eidDate}</span> · Prayer Time:{' '}
+                              <strong className="font-mono-tabular text-[#063B2C] dark:text-[#F3C46B]">
                                 {formatTime12h(v.prayerTime)}
                               </strong>
                             </p>
-                            <p className="text-slate-500">{v.venueAddress}</p>
+                            <p className="text-[#55635C] dark:text-slate-400">{v.venueAddress}</p>
                           </div>
                           <button
                             type="button"
@@ -1359,7 +1491,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                               setPendingDelete({ type: 'eid', id: v.id, label: v.venueName })
                             }
                             aria-label={`Delete ${v.venueName}`}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            className={dangerIconBtnCls}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1390,108 +1522,105 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           setEvExtra('');
                         }
                       }}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                      className={`${cardCls} space-y-4`}
                     >
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                           Publish Masjid Event (Text-Only)
                         </h3>
-                        <p className="text-xs text-slate-500">
-                          Events are strictly text-only (no images) and are automatically deleted by the
-                          backend after the event date passes in this Masjid&apos;s local timezone.
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
+                          Events are strictly text-only and are automatically removed after the event date passes.
                         </p>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">Event Title *</label>
+                          <label className={labelCls}>Event Title *</label>
                           <input
                             required
                             placeholder="e.g. Weekly Bayan & Islahi Majlis"
                             value={evTitle}
                             onChange={(e) => setEvTitle(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Event Date *</label>
+                          <label className={labelCls}>Event Date *</label>
                           <input
                             type="date"
                             required
                             value={evDate}
                             onChange={(e) => setEvDate(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="block text-xs font-semibold text-slate-600">Start *</label>
+                            <label className={labelCls}>Start *</label>
                             <input
                               type="time"
                               required
                               value={evStart}
                               onChange={(e) => setEvStart(e.target.value)}
-                              className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 font-mono-tabular text-sm"
+                              className={`${inputCls} font-mono-tabular px-2`}
                             />
                           </div>
                           <div>
-                            <label className="block text-xs font-semibold text-slate-600">End</label>
+                            <label className={labelCls}>End</label>
                             <input
                               type="time"
                               value={evEnd}
                               onChange={(e) => setEvEnd(e.target.value)}
-                              className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 font-mono-tabular text-sm"
+                              className={`${inputCls} font-mono-tabular px-2`}
                             />
                           </div>
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">Description *</label>
+                          <label className={labelCls}>Description *</label>
                           <textarea
                             required
                             rows={3}
                             placeholder="Event details, speaker name, topic..."
                             value={evDesc}
                             onChange={(e) => setEvDesc(e.target.value)}
-                            className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-sm"
+                            className="mt-1 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/55 dark:bg-[#132922] p-3 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">
-                            Additional Information (Optional)
-                          </label>
+                          <label className={labelCls}>Additional Information (Optional)</label>
                           <input
                             placeholder="e.g. Separate arrangement for sisters"
                             value={evExtra}
                             onChange={(e) => setEvExtra(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                       </div>
 
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
                         <span>Publish Text-Only Event</span>
                       </button>
                     </form>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {(data.masjid.events ?? []).map((ev) => (
                         <div
                           key={ev.id}
-                          className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"
+                          className={`${cardCls} flex items-start justify-between gap-3 p-4`}
                         >
                           <div className="text-xs space-y-1">
-                            <p className="text-sm font-bold text-slate-900 dark:text-white">{ev.title}</p>
-                            <p className="font-semibold text-emerald-700 dark:text-emerald-400">
+                            <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                              {ev.title}
+                            </p>
+                            <p className="font-mono-tabular font-bold text-[#063B2C] dark:text-[#F3C46B]">
                               {ev.eventDate} · {formatTime12h(ev.startTime)}
                               {ev.endTime ? ` – ${formatTime12h(ev.endTime)}` : ''}
                             </p>
-                            <p className="text-slate-600 dark:text-slate-300">{ev.description}</p>
+                            <p className="text-[#55635C] dark:text-slate-300">{ev.description}</p>
                             {ev.additionalInfo && (
-                              <p className="text-slate-500">Note: {ev.additionalInfo}</p>
+                              <p className="text-[#9A6B16] dark:text-[#F3C46B]">
+                                Note: {ev.additionalInfo}
+                              </p>
                             )}
                           </div>
                           <button
@@ -1500,9 +1629,10 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                               setPendingDelete({ type: 'event', id: ev.id, label: ev.title })
                             }
                             aria-label={`Delete ${ev.title}`}
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#FCE2E0] px-3 text-xs font-bold text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Delete</span>
                           </button>
                         </div>
                       ))}
@@ -1527,18 +1657,18 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         isActive: madActive,
                       });
                     }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                    className={`${cardCls} space-y-4`}
                   >
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                         Daily Madarsa Schedule
                       </h3>
-                      <label className="flex items-center gap-2 text-xs font-bold text-emerald-700 cursor-pointer">
+                      <label className="flex items-center gap-2 rounded-full bg-[#F6F2E9] dark:bg-[#132922] px-3 py-1.5 text-xs font-bold text-[#063B2C] dark:text-[#F3C46B] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={madActive}
                           onChange={(e) => setMadActive(e.target.checked)}
-                          className="h-4.5 w-4.5 accent-emerald-600"
+                          className="h-4 w-4 accent-[#063B2C]"
                         />
                         <span>Madarsa Active</span>
                       </label>
@@ -1546,71 +1676,71 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Madarsa Name</label>
+                        <label className={labelCls}>Madarsa Name</label>
                         <input
                           value={madName}
                           onChange={(e) => setMadName(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Start Time</label>
+                        <label className={labelCls}>Start Time</label>
                         <input
                           type="time"
                           value={madStart}
                           onChange={(e) => setMadStart(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">End Time</label>
+                        <label className={labelCls}>End Time</label>
                         <input
                           type="time"
                           value={madEnd}
                           onChange={(e) => setMadEnd(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Teacher Name</label>
+                        <label className={labelCls}>Teacher Name</label>
                         <input
                           value={madTeacher}
                           onChange={(e) => setMadTeacher(e.target.value)}
                           placeholder="e.g. Qari Mohammed Yusuf"
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Contact Number</label>
+                        <label className={labelCls}>Contact Number</label>
                         <input
                           value={madContact}
                           onChange={(e) => setMadContact(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Notes</label>
+                        <label className={labelCls}>Notes</label>
                         <input
                           value={madNotes}
                           onChange={(e) => setMadNotes(e.target.value)}
                           placeholder="e.g. Admissions open for children 5-14"
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                     </div>
 
                     <div>
-                      <p className="text-xs font-semibold text-slate-600 mb-2">Operating Days</p>
+                      <p className={`${labelCls} mb-2`}>Operating Days</p>
                       <div className="flex flex-wrap gap-2">
                         {DAYS_OF_WEEK.map((day) => {
                           const checked = madDays.includes(day);
                           return (
                             <label
                               key={day}
-                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
                                 checked
-                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                  ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                                  : 'border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] text-[#141A17] dark:text-slate-200'
                               }`}
                             >
                               <input
@@ -1621,7 +1751,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                     prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
                                   )
                                 }
-                                className="accent-emerald-600"
+                                className="sr-only"
                               />
                               <span>{day.slice(0, 3)}</span>
                             </label>
@@ -1631,17 +1761,17 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                     </div>
 
                     <div>
-                      <p className="text-xs font-semibold text-slate-600 mb-2">Subjects Taught</p>
+                      <p className={`${labelCls} mb-2`}>Subjects Taught</p>
                       <div className="flex flex-wrap gap-2">
                         {MADARSA_SUBJECTS.map((subj) => {
                           const checked = madSubjects.includes(subj);
                           return (
                             <label
                               key={subj}
-                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
                                 checked
-                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                  ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                                  : 'border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] text-[#141A17] dark:text-slate-200'
                               }`}
                             >
                               <input
@@ -1652,7 +1782,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                     prev.includes(subj) ? prev.filter((s) => s !== subj) : [...prev, subj]
                                   )
                                 }
-                                className="accent-emerald-600"
+                                className="sr-only"
                               />
                               <span>{subj}</span>
                             </label>
@@ -1661,11 +1791,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       </div>
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                    >
+                    <button type="submit" disabled={saving} className={primaryBtnCls}>
                       <Check className="h-4 w-4" />
                       <span>Save Daily Madarsa</span>
                     </button>
@@ -1682,42 +1808,39 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         ramadanIftar: ramIftar,
                       });
                     }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                    className={`${cardCls} space-y-4`}
                   >
                     <div>
-                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                         Masjid Ramadan Sehri &amp; Iftar Schedule
                       </h3>
-                      <p className="text-xs text-slate-500">
-                        Note: Each user&apos;s personal Iftar countdown is automatically calculated from their
-                        exact GPS coordinates. Set your Masjid&apos;s Ramadan notice timings below.
+                      <p className="text-xs text-[#55635C] dark:text-slate-400">
+                        Each user&apos;s personal Iftar countdown is automatically calculated from their GPS coordinates. Set your Masjid&apos;s Ramadan notice timings below.
                       </p>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Sehri Ends</label>
+                        <label className={labelCls}>Sehri Ends</label>
                         <input
                           type="time"
                           value={ramSehri}
                           onChange={(e) => setRamSehri(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-emerald-700">Masjid Iftar Time</label>
+                        <label className="block text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                          Masjid Iftar Time
+                        </label>
                         <input
                           type="time"
                           value={ramIftar}
                           onChange={(e) => setRamIftar(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3 font-mono-tabular text-sm font-bold"
+                          className={`${inputCls} border-[#063B2C]/50 font-mono-tabular font-bold`}
                         />
                       </div>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                    >
+                    <button type="submit" disabled={saving} className={primaryBtnCls}>
                       <Check className="h-4 w-4" />
                       <span>Save Ramadan Info</span>
                     </button>
@@ -1737,66 +1860,62 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         remarks: jumRemarks,
                       });
                     }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                    className={`${cardCls} space-y-4`}
                   >
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      Friday Jumu&apos;ah Timings (Multiple Jamaats Supported)
+                    <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                      Friday Jumu&apos;ah Timings
                     </h3>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">Khutbah Time</label>
+                        <label className={labelCls}>Khutbah Time</label>
                         <input
                           type="time"
                           value={jumKhutbah}
                           onChange={(e) => setJumKhutbah(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-emerald-700">1st Jamaat Time *</label>
+                        <label className="block text-xs font-bold text-[#9A6B16] dark:text-[#F3C46B]">
+                          1st Jamaat Time *
+                        </label>
                         <input
                           type="time"
                           required
                           value={jumFirst}
                           onChange={(e) => setJumFirst(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-emerald-300 bg-emerald-50/40 px-3 font-mono-tabular text-sm font-bold"
+                          className={`${inputCls} border-[#9A6B16]/50 font-mono-tabular font-bold`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">2nd Jamaat (Optional)</label>
+                        <label className={labelCls}>2nd Jamaat (Optional)</label>
                         <input
                           type="time"
                           value={jumSecond}
                           onChange={(e) => setJumSecond(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600">
-                          Additional Jamaat (Optional)
-                        </label>
+                        <label className={labelCls}>Additional Jamaat (Optional)</label>
                         <input
                           type="time"
                           value={jumAdditional}
                           onChange={(e) => setJumAdditional(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                          className={`${inputCls} font-mono-tabular`}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-slate-600">Remarks</label>
+                        <label className={labelCls}>Remarks</label>
                         <input
                           placeholder="e.g. Urdu Bayan starts at 12:45 PM"
                           value={jumRemarks}
                           onChange={(e) => setJumRemarks(e.target.value)}
-                          className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                          className={inputCls}
                         />
                       </div>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                    >
+                    <button type="submit" disabled={saving} className={primaryBtnCls}>
                       <Check className="h-4 w-4" />
                       <span>Save Jumu&apos;ah Timings</span>
                     </button>
@@ -1820,88 +1939,90 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           setJanDetails('');
                         }
                       }}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                      className={`${cardCls} space-y-4`}
                     >
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                           Post Janaza Announcement
                         </h3>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
                           Automatically removed after the Janaza date passes.
                         </p>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Date *</label>
+                          <label className={labelCls}>Date *</label>
                           <input
                             type="date"
                             required
                             value={janDate}
                             onChange={(e) => setJanDate(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Prayer Time *</label>
+                          <label className={labelCls}>Prayer Time *</label>
                           <input
                             type="time"
                             required
                             value={janTime}
                             onChange={(e) => setJanTime(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono-tabular text-sm"
+                            className={`${inputCls} font-mono-tabular`}
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">
-                            Namaz-e-Janaza Location *
-                          </label>
+                          <label className={labelCls}>Namaz-e-Janaza Location *</label>
                           <input
                             required
                             value={janLocation}
                             onChange={(e) => setJanLocation(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">Details *</label>
+                          <label className={labelCls}>Details *</label>
                           <textarea
                             required
                             rows={2}
                             placeholder="Namaz-e-Janaza & Qabristan burial details..."
                             value={janDetails}
                             onChange={(e) => setJanDetails(e.target.value)}
-                            className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-sm"
+                            className="mt-1 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/55 dark:bg-[#132922] p-3 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
                           />
                         </div>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
                         <span>Post Janaza Info</span>
                       </button>
                     </form>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {(data.masjid.janazas ?? []).map((j) => (
                         <div
                           key={j.id}
-                          className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-xs"
+                          className={`${cardCls} flex items-start justify-between gap-3 p-4 text-xs`}
                         >
                           <div>
-                            <p className="font-bold text-slate-900 dark:text-white">
-                              {j.janazaDate} at {formatTime12h(j.janazaTime)} · {j.location}
+                            <p className="font-bold text-[#141A17] dark:text-white">
+                              <span className="font-mono-tabular">{j.janazaDate}</span> at{' '}
+                              <span className="font-mono-tabular text-[#063B2C] dark:text-[#F3C46B]">
+                                {formatTime12h(j.janazaTime)}
+                              </span>{' '}
+                              · {j.location}
                             </p>
-                            <p className="mt-1 text-slate-600 dark:text-slate-300">{j.details}</p>
+                            <p className="mt-1 text-[#55635C] dark:text-slate-300">{j.details}</p>
                           </div>
                           <button
                             type="button"
                             onClick={() =>
-                              setPendingDelete({ type: 'janaza', id: j.id, label: `Janaza on ${j.janazaDate}` })
+                              setPendingDelete({
+                                type: 'janaza',
+                                id: j.id,
+                                label: `Janaza on ${j.janazaDate}`,
+                              })
                             }
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 text-rose-600 cursor-pointer"
+                            className={dangerIconBtnCls}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1929,23 +2050,23 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           setNotExpiry('');
                         }
                       }}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                      className={`${cardCls} space-y-4`}
                     >
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                           Publish Masjid Notice (Text-Only)
                         </h3>
-                        <p className="text-xs text-slate-500">
-                          Strictly text-only notices (no images). Optional expiry date auto-removes expired notices.
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
+                          Optional expiry date auto-removes expired notices automatically.
                         </p>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">Category</label>
+                          <label className={labelCls}>Category</label>
                           <select
                             value={notCategory}
                             onChange={(e) => setNotCategory(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           >
                             <option value="Community Announcement">Community Announcement</option>
                             <option value="Timing Change Notice">Timing Change Notice</option>
@@ -1954,65 +2075,61 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-slate-600">
-                            Expiry Date (Optional)
-                          </label>
+                          <label className={labelCls}>Expiry Date (Optional)</label>
                           <input
                             type="date"
                             value={notExpiry}
                             onChange={(e) => setNotExpiry(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">Notice Title *</label>
+                          <label className={labelCls}>Notice Title *</label>
                           <input
                             required
                             value={notTitle}
                             onChange={(e) => setNotTitle(e.target.value)}
-                            className="mt-1 h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                            className={inputCls}
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-semibold text-slate-600">Notice Message *</label>
+                          <label className={labelCls}>Notice Message *</label>
                           <textarea
                             required
                             rows={3}
                             value={notBody}
                             onChange={(e) => setNotBody(e.target.value)}
-                            className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-sm"
+                            className="mt-1 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/55 dark:bg-[#132922] p-3 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
                           />
                         </div>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
                         <span>Publish Text-Only Notice</span>
                       </button>
                     </form>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {(data.masjid.notices ?? []).map((n) => (
                         <div
                           key={n.id}
-                          className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-xs"
+                          className={`${cardCls} flex items-start justify-between gap-3 p-4 text-xs`}
                         >
                           <div>
-                            <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                            <p className="text-[11px] font-bold text-[#9A6B16] dark:text-[#F3C46B]">
                               {n.category} {n.expiryDate ? `· Expires ${n.expiryDate}` : ''}
                             </p>
-                            <p className="text-sm font-bold text-slate-900 dark:text-white">{n.title}</p>
-                            <p className="mt-1 text-slate-600 dark:text-slate-300">{n.body}</p>
+                            <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                              {n.title}
+                            </p>
+                            <p className="mt-1 text-[#55635C] dark:text-slate-300">{n.body}</p>
                           </div>
                           <button
                             type="button"
                             onClick={() =>
                               setPendingDelete({ type: 'notice', id: n.id, label: n.title })
                             }
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 text-rose-600 cursor-pointer"
+                            className={dangerIconBtnCls}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -2031,9 +2148,9 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         facilities: facilitiesDraft,
                       });
                     }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+                    className={`${cardCls} space-y-4`}
                   >
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
                       Masjid Facilities Checklist
                     </h3>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -2042,10 +2159,10 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         return (
                           <label
                             key={fac}
-                            className={`flex items-center justify-between rounded-xl border p-3.5 text-sm font-semibold cursor-pointer ${
+                            className={`flex items-center justify-between rounded-2xl border p-3.5 text-sm font-bold transition-colors cursor-pointer ${
                               checked
-                                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
-                                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                ? 'border-[#063B2C] bg-[#F6F2E9] dark:bg-[#132922] text-[#063B2C] dark:text-white'
+                                : 'border-[#E6DEC8] dark:border-emerald-900/50 bg-white/80 dark:bg-[#0C1F19] text-[#55635C] dark:text-slate-300'
                             }`}
                           >
                             <span>{fac}</span>
@@ -2059,17 +2176,22 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                                     : [...prev, fac]
                                 )
                               }
-                              className="h-5 w-5 accent-emerald-600"
+                              className="sr-only"
                             />
+                            <span
+                              className={`flex h-6 w-6 items-center justify-center rounded-full border transition-colors ${
+                                checked
+                                  ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                                  : 'border-[#C8D3CD] bg-white dark:bg-transparent'
+                              }`}
+                            >
+                              {checked && <Check className="h-3.5 w-3.5" />}
+                            </span>
                           </label>
                         );
                       })}
                     </div>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                    >
+                    <button type="submit" disabled={saving} className={primaryBtnCls}>
                       <Check className="h-4 w-4" />
                       <span>Save Facilities</span>
                     </button>
@@ -2078,39 +2200,43 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
                 {/* 14. MEMBER & ACCOUNT SETTINGS (2-SLOT GOVERNANCE) */}
                 {section === 'members_settings' && (
-                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+                  <div className={`${cardCls} space-y-4`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                          Authorised Masjid Members ({data.slotsUsed}/{data.slotsMax} Slots Used)
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                          Authorised Masjid Members
                         </h3>
-                        <p className="text-xs text-slate-500">
-                          Maximum two authorised members can manage this Masjid. Contact Super Admin to
-                          remove or replace an authorised member.
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
+                          Maximum two authorised members can manage this Masjid. Contact Super Admin to remove or replace an authorised member.
                         </p>
                       </div>
+                      <span className="rounded-full bg-[#063B2C] px-3 py-1 font-mono-tabular text-xs font-bold text-white">
+                        {data.slotsUsed}/{data.slotsMax} Slots
+                      </span>
                     </div>
 
                     <div className="space-y-2.5">
                       {data.members.filter((m) => m.status === 'active').length === 0 ? (
-                        <p className="text-xs text-slate-500">No active members assigned yet.</p>
+                        <p className="text-xs text-[#55635C] dark:text-slate-400">
+                          No active members assigned yet.
+                        </p>
                       ) : (
                         data.members
                           .filter((m) => m.status === 'active')
                           .map((m, idx) => (
                             <div
                               key={m.id}
-                              className="flex items-center justify-between rounded-2xl border border-emerald-200/80 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/25 p-4"
+                              className="flex items-center justify-between rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] p-4"
                             >
                               <div>
-                                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                                <p className="text-sm font-bold text-[#141A17] dark:text-white">
                                   Member Slot {idx + 1}: {roleLabel(m.memberRole)}
                                 </p>
-                                <p className="mt-0.5 font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                                <p className="mt-0.5 font-mono-tabular text-xs text-[#55635C] dark:text-slate-300">
                                   Mobile: {m.maskedMobile}
                                 </p>
                               </div>
-                              <span className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white">
+                              <span className="rounded-full bg-[#86EFAC] px-3 py-1 text-xs font-bold text-[#063B2C]">
                                 Active
                               </span>
                             </div>
@@ -2118,9 +2244,11 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       )}
                     </div>
 
-                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-3.5 text-xs text-slate-600 dark:text-slate-300">
-                      <p className="font-bold text-slate-900 dark:text-white">Your Permitted Modules:</p>
-                      <p className="mt-1">
+                    <div className="rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] p-4 text-xs text-[#55635C] dark:text-slate-300">
+                      <p className="font-bold text-[#141A17] dark:text-white">
+                        Your Permitted Modules:
+                      </p>
+                      <p className="mt-1 capitalize">
                         {data.allowedPermissions.map((p) => p.replace('_', ' ')).join(' · ')}
                       </p>
                     </div>
