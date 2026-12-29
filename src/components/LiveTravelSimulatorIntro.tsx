@@ -167,18 +167,18 @@ export const LiveTravelSimulatorIntro: React.FC<LiveTravelSimulatorIntroProps> =
       dir="ltr"
       className="safe-top safe-bottom flex min-h-dvh w-full flex-col items-center justify-center bg-[#F3F5F4] dark:bg-slate-950 px-4 py-5 sm:px-6"
     >
-      <div className="screen-pattern-waves flex min-h-[min(700px,92dvh)] w-full max-w-md flex-col justify-between overflow-hidden rounded-[2rem] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#081712] px-5 pt-5 pb-6 shadow-[0_20px_50px_-20px_rgba(6,59,44,0.22)]">
+      <div className="screen-pattern-waves flex w-full max-w-md flex-col gap-3 overflow-hidden rounded-[2rem] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#081712] px-5 pt-5 pb-6 shadow-[0_20px_50px_-20px_rgba(6,59,44,0.22)]">
         {/* Top Row: Live Preview Header + Skip */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#063B2C] text-[#F3C46B] shadow-xs">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#063B2C] text-[#F3C46B] shadow-xs">
               <Route className="h-4 w-4" aria-hidden="true" />
             </span>
-            <div>
-              <p className="font-display-serif text-sm font-bold leading-tight text-[#141A17] dark:text-white">
+            <div className="min-w-0">
+              <p className="truncate font-display-serif text-sm font-bold leading-tight text-[#141A17] dark:text-white">
                 Live Travel Simulator
               </p>
-              <p className="text-[11px] text-[#55635C] dark:text-slate-400">
+              <p className="truncate text-[11px] text-[#55635C] dark:text-slate-400">
                 See how the app guides you on the road
               </p>
             </div>
@@ -187,16 +187,16 @@ export const LiveTravelSimulatorIntro: React.FC<LiveTravelSimulatorIntroProps> =
           <button
             type="button"
             onClick={onSkip}
-            className="min-h-[38px] rounded-xl px-2.5 text-xs font-semibold text-[#063B2C]/80 dark:text-emerald-200/80 hover:text-[#063B2C] dark:hover:text-white transition-colors cursor-pointer"
+            className="min-h-[38px] shrink-0 rounded-xl px-2.5 text-xs font-semibold text-[#063B2C]/80 dark:text-emerald-200/80 hover:text-[#063B2C] dark:hover:text-white transition-colors cursor-pointer"
           >
             Skip
           </button>
         </div>
 
-        {/* Interactive Visual Road + Moving GPS + Live Masjid Cards */}
-        <div className="my-3 space-y-3">
+        {/* Interactive Visual Road + Moving GPS + Live Masjid Cards (Fixed heights so zero vertical jump) */}
+        <div className="space-y-3">
           {/* Stylized Live Road Map Canvas */}
-          <div className="relative h-52 w-full overflow-hidden rounded-2xl border border-[#DCE4DF] dark:border-emerald-900/70 bg-[#EEF4F0] dark:bg-[#0D211A]">
+          <div className="relative h-[208px] w-full shrink-0 overflow-hidden rounded-2xl border border-[#DCE4DF] dark:border-emerald-900/70 bg-[#EEF4F0] dark:bg-[#0D211A]">
             {/* Subtle Map Grid */}
             <svg
               className="absolute inset-0 h-full w-full"
@@ -296,46 +296,48 @@ export const LiveTravelSimulatorIntro: React.FC<LiveTravelSimulatorIntroProps> =
               </span>
             </div>
 
-            {/* Top-left Live Area Pill */}
-            <div className="absolute left-2.5 top-2.5 rounded-xl bg-white/95 dark:bg-[#0C1F19]/95 border border-[#DCE4DF] dark:border-emerald-900 px-2.5 py-1 text-[10px] font-bold text-[#063B2C] dark:text-emerald-300 shadow-xs">
+            {/* Top-left Live Area Pill (Fixed single line) */}
+            <div className="absolute left-2.5 top-2.5 whitespace-nowrap rounded-xl bg-white/95 dark:bg-[#0C1F19]/95 border border-[#DCE4DF] dark:border-emerald-900 px-2.5 py-1 font-mono-tabular text-[10px] font-bold text-[#063B2C] dark:text-emerald-300 shadow-xs">
               {currentLocality} &bull; {currentKm.toFixed(1)} km
             </div>
           </div>
 
-          {/* Dynamic Upcoming Masjid Card (Updates automatically as the car moves) */}
-          <div className="rounded-2xl border border-[#C8D3CD] dark:border-emerald-900/70 bg-[#F6F2E9] dark:bg-[#10251E] p-3.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wide text-[#9A6B16] dark:text-[#F3C46B]">
+          {/* Dynamic Upcoming Masjid Card (Locked fixed height h-[86px] so zero jump when Masjid changes) */}
+          <div className="flex h-[86px] shrink-0 items-center overflow-hidden rounded-2xl border border-[#C8D3CD] dark:border-emerald-900/70 bg-[#F6F2E9] dark:bg-[#10251E] px-3.5 py-2.5">
+            <div className="flex w-full items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[10px] font-bold uppercase tracking-wide text-[#9A6B16] dark:text-[#F3C46B]">
                   Upcoming Masjid Ahead
                 </p>
-                <p className="mt-0.5 flex items-center gap-1.5 truncate font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
+                <p className="mt-0.5 flex items-center gap-1.5 font-display-serif text-sm font-bold text-[#141A17] dark:text-white leading-snug">
                   <MasjidDomeIcon className="h-4 w-4 shrink-0 text-[#063B2C] dark:text-emerald-400" />
                   <span className="truncate">{nextMasjid.name}</span>
                 </p>
-                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#55635C] dark:text-slate-300">
+                <p className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-[#55635C] dark:text-slate-300 leading-snug">
                   <MapPin className="h-3 w-3 shrink-0 text-[#063B2C] dark:text-emerald-400" />
-                  <span className="font-mono-tabular font-semibold">{remainingKm} km ahead</span>
+                  <span className="font-mono-tabular font-semibold">{remainingKm.toFixed(1)} km ahead</span>
                   <span>&bull;</span>
-                  <span>{etaMin} min drive</span>
+                  <span className="font-mono-tabular">{etaMin} min drive</span>
                 </p>
               </div>
-              <div className="shrink-0 rounded-xl bg-[#063B2C] px-2.5 py-1.5 text-right text-white">
-                <p className="text-[9px] font-semibold text-[#F3C46B]">{nextMasjid.prayerLabel}</p>
-                <p className="font-mono-tabular text-xs font-bold">
+              <div className="min-w-[84px] shrink-0 rounded-xl bg-[#063B2C] px-2.5 py-1.5 text-right text-white">
+                <p className="whitespace-nowrap text-[9px] font-semibold text-[#F3C46B]">
+                  {nextMasjid.prayerLabel}
+                </p>
+                <p className="whitespace-nowrap font-mono-tabular text-xs font-bold">
                   {nextMasjid.jamaatTime.replace(/^[A-Za-z]+\s+/, '')}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Interactive Live Travel Simulator Controls (Same familiar controls as inside app) */}
-          <div className="rounded-2xl border border-[#DCE4DF] dark:border-emerald-900/70 bg-white dark:bg-[#0C1F19] px-3.5 py-2.5 shadow-xs">
+          {/* Interactive Live Travel Simulator Controls (Fixed height h-[78px]) */}
+          <div className="flex h-[78px] shrink-0 flex-col justify-center rounded-2xl border border-[#DCE4DF] dark:border-emerald-900/70 bg-white dark:bg-[#0C1F19] px-3.5 py-2 shadow-xs">
             <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-semibold text-[#141A17] dark:text-white">
+              <span className="truncate font-semibold text-[#141A17] dark:text-white">
                 Try Moving Along Route
               </span>
-              <span className="font-mono-tabular font-semibold text-[#063B2C] dark:text-emerald-300">
+              <span className="shrink-0 whitespace-nowrap font-mono-tabular font-semibold text-[#063B2C] dark:text-emerald-300">
                 {currentKm.toFixed(1)} / {TOTAL_KM.toFixed(1)} km
               </span>
             </div>

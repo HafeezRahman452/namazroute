@@ -13,7 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
-import { AlarmsScreen } from './components/AlarmsScreen';
+import { AlarmsScreen, PersonalAlarmDraft, QUICK_ALARMS_KEY } from './components/AlarmsScreen';
 import { AuthModal, AuthSuccessPayload } from './components/AuthModal';
 import { BismillahSplashScreen } from './components/BismillahSplashScreen';
 import { FavouritesScreen } from './components/FavouritesScreen';
@@ -28,7 +28,7 @@ import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrayerTimetableScreen } from './components/PrayerTimetableScreen';
 import { ProfileSettingsScreen } from './components/ProfileSettingsScreen';
-import { QiblaCompassModal } from './components/QiblaCompassModal';
+import { KaabaIcon, QiblaFinderScreen } from './components/QiblaFinderScreen';
 import { ReportTimingModal } from './components/ReportTimingModal';
 import { SearchScreen } from './components/SearchScreen';
 import {
@@ -76,6 +76,13 @@ import {
   selectBestMasjidPrayer,
 } from './utils/prayerEngine';
 import { calculateLocationSolarTimes } from './utils/solarIftar';
+import {
+  getTodayWeekdayCode,
+  hydrateAlarmVibrate,
+  OsAlarmScheduleReport,
+  saveVibratePref,
+  syncOsAlarmSchedules,
+} from './utils/alarmEngine';
 import {
   estimateDriveMinutes,
   estimateWalkMinutes,
@@ -148,7 +155,7 @@ function loadLocalIftar(): UserIftarSettingsInfo {
 function loadLocalAlarms(): UserAlarmInfo[] {
   try {
     const raw = window.localStorage.getItem(LOCAL_ALARMS_KEY);
-    return raw ? (JSON.parse(raw) as UserAlarmInfo[]) : [];
+    return raw ? hydrateAlarmVibrate(JSON.parse(raw) as UserAlarmInfo[]) : [];
   } catch {
     return [];
   }
@@ -248,10 +255,47 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<'register' | 'login' | 'recover'>('register');
   const [showMasjidRegModal, setShowMasjidRegModal] = useState(false);
   const [showIftarAlarmsModal, setShowIftarAlarmsModal] = useState(false);
-  const [showQiblaModal, setShowQiblaModal] = useState(false);
   const [notifications, setNotifications] = useState<SmartNotificationItem[]>([]);
   const notifiedKeysRef = useRef<Set<string>>(new Set());
   const triggeredAlarmsRef = useRef<Set<string>>(new Set());
+  const [osScheduleReport, setOsScheduleReport] = useState<OsAlarmScheduleReport>({
+    permission: typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
+    osTriggerSupported: typeof window !== 'undefined' && 'TimestampTrigger' in window,
+    osConfirmedCount: 0,
+    statusMode:
+      typeof Notification === 'undefined'
+        ? 'unsupported'
+        : Notification.permission === 'granted'
+        ? 'web_active_tab'
+        : 'permission_required',
+    statusText:
+      typeof Notification === 'undefined'
+        ? 'Notifications are not supported in this browser.'
+        : Notification.permission === 'granted'
+        ? 'Checking device alarm scheduler...'
+        : 'Allow notification permission so alarms can alert you on time.',
+  });
+  const [activeRingingAlarm, setActiveRingingAlarm] = useState<{
+    id: string;
+    label: string;
+    time24: string;
+    sound: string;
+    vibrate: boolean;
+    snoozeMinutes: number;
+  } | null>(null);
+  const snoozedAlarmsRef = useRef<
+    Record<
+      string,
+      {
+        until: number;
+        label: string;
+        time24: string;
+        sound: string;
+        vibrate: boolean;
+        snoozeMinutes: number;
+      }
+    >
+  >({});
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const t = TRANSLATIONS[preferences.language];
@@ -273,8 +317,9 @@ export default function App() {
       window.localStorage.setItem(IFTAR_PREFS_KEY, JSON.stringify(payload.iftarSettings));
     }
     if (Array.isArray(payload.alarms)) {
-      setPersonalAlarms(payload.alarms);
-      window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(payload.alarms));
+      const hydrated = hydrateAlarmVibrate(payload.alarms);
+      setPersonalAlarms(hydrated);
+      window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(hydrated));
     }
   }, []);
 
@@ -400,46 +445,166 @@ export default function App() {
     solarTimes.timezone,
   ]);
 
-  // Real-time local alarm runner (checks GPS Iftar & Personal Alarms every 30s)
+  // Sync personal alarms with OS/ServiceWorker scheduler on changes, startup, focus, visibility, and timezone changes
   useEffect(() => {
-    const checkAlarms = () => {
+    let active = true;
+    const syncSchedules = async () => {
+      const report = await syncOsAlarmSchedules(personalAlarms);
+      if (active) setOsScheduleReport(report);
+    };
+    void syncSchedules();
+
+    let lastTzSig = `${Intl.DateTimeFormat().resolvedOptions().timeZone}:${new Date().getTimezoneOffset()}`;
+    const handleResume = () => {
+      void syncSchedules();
+    };
+    const tzWatcher = window.setInterval(() => {
+      const nextSig = `${Intl.DateTimeFormat().resolvedOptions().timeZone}:${new Date().getTimezoneOffset()}`;
+      if (nextSig !== lastTzSig) {
+        lastTzSig = nextSig;
+        void syncSchedules();
+      }
+    }, 30000);
+
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      active = false;
+      window.clearInterval(tzWatcher);
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [personalAlarms]);
+
+  // Repeat alarm chime & vibration while Ringing Overlay is active
+  useEffect(() => {
+    if (!activeRingingAlarm) return;
+    const pulse = () => {
+      playAlarmPreviewTone(activeRingingAlarm.sound);
+      if (activeRingingAlarm.vibrate && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([400, 200, 400]);
+        } catch {
+          // Ignore vibration errors
+        }
+      }
+    };
+    const timer = window.setInterval(pulse, 4200);
+    return () => {
+      window.clearInterval(timer);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(0);
+        } catch {
+          // Ignore
+        }
+      }
+    };
+  }, [activeRingingAlarm]);
+
+  // Real-time alarm engine: Automatic Iftar + Automatic Fajr Wake-Up + Independent Personal Alarms + Snooze
+  useEffect(() => {
+    const fireAlert = (
+      dedupeKey: string,
+      notifType: 'iftar' | 'alarm',
+      title: string,
+      body: string,
+      soundId: string,
+      vibrate: boolean,
+      snoozeMinutes: number,
+      time24: string
+    ) => {
+      if (triggeredAlarmsRef.current.has(dedupeKey)) return;
+      triggeredAlarmsRef.current.add(dedupeKey);
+
       const notifGranted =
         typeof Notification !== 'undefined' && Notification.permission === 'granted';
-      if (!notifGranted) return;
-
-      const now24 = getCurrentLocalTime24();
-      const todayKey = new Date().toISOString().slice(0, 10);
-
-      const fireAlert = (
-        dedupeKey: string,
-        notifType: 'iftar' | 'alarm',
-        title: string,
-        body: string,
-        soundId: string
-      ) => {
-        if (triggeredAlarmsRef.current.has(dedupeKey)) return;
-        triggeredAlarmsRef.current.add(dedupeKey);
-        try {
-          new Notification(title, { body });
-        } catch {
-          // Notification constructor unavailable
+      if (notifGranted) {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) =>
+              reg.showNotification(title, {
+                body,
+                tag: dedupeKey,
+                requireInteraction: true,
+                silent: soundId === 'vibrate_only',
+              })
+            )
+            .catch(() => {
+              try {
+                new Notification(title, { body });
+              } catch {
+                // Notification constructor unavailable
+              }
+            });
+        } else {
+          try {
+            new Notification(title, { body });
+          } catch {
+            // Notification constructor unavailable
+          }
         }
-        playAlarmPreviewTone(soundId);
-        setNotifications((prev) => [
-          {
-            id: dedupeKey,
-            masjidId: 'alarm',
-            type: notifType,
-            title,
-            body,
-            timestamp: formatTime12h(now24),
-            isRead: false,
-          },
-          ...prev,
-        ]);
-      };
+      }
 
-      // 1. Default Location-Based Iftar Alarm
+      playAlarmPreviewTone(soundId);
+      if (vibrate && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([400, 200, 400, 200, 400]);
+        } catch {
+          // Ignore
+        }
+      }
+
+      setActiveRingingAlarm({
+        id: dedupeKey,
+        label: title,
+        time24,
+        sound: soundId,
+        vibrate,
+        snoozeMinutes,
+      });
+
+      setNotifications((prev) => [
+        {
+          id: dedupeKey,
+          masjidId: 'alarm',
+          type: notifType,
+          title,
+          body,
+          timestamp: formatTime12h(time24),
+          isRead: false,
+        },
+        ...prev,
+      ]);
+    };
+
+    const checkAlarms = () => {
+      const now = new Date();
+      const now24 = getCurrentLocalTime24();
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}`;
+      const todayWeekday = getTodayWeekdayCode(now);
+
+      // 0. Check Snoozed Alarms first
+      const snoozedEntries = Object.entries(snoozedAlarmsRef.current);
+      for (const [key, item] of snoozedEntries) {
+        if (now.getTime() >= item.until) {
+          delete snoozedAlarmsRef.current[key];
+          fireAlert(
+            `snooze-${key}-${now.getTime()}`,
+            'alarm',
+            `${item.label} (Snoozed)`,
+            `Snoozed alarm ringing at ${formatTime12h(now24)}.`,
+            item.sound,
+            item.vibrate,
+            item.snoozeMinutes,
+            now24
+          );
+        }
+      }
+
+      // 1. Separate Automatic Iftar Alarm (location-based)
       if (iftarSettings.enabled) {
         const iftarMin = timeToMinutes(solarTimes.iftar);
         const triggers: Array<{ offset: number; label: string }> = [];
@@ -460,32 +625,97 @@ export default function App() {
               'iftar',
               trig.label,
               `Local Iftar for ${userLocation.locality} is at ${formatTime12h(solarTimes.iftar)}.`,
-              iftarSettings.sound
+              iftarSettings.sound,
+              true,
+              0,
+              now24
             );
           }
         }
       }
 
-      // 2. Personal Prayer Alarms
+      // 2. Separate Automatic Fajr Wake-Up Alarm (from quick alarm prefs)
+      try {
+        const rawQuick = window.localStorage.getItem(QUICK_ALARMS_KEY);
+        if (rawQuick) {
+          const quick = JSON.parse(rawQuick) as {
+            fajrWakeEnabled?: boolean;
+            fajrWakeTime?: string;
+          };
+          if (quick.fajrWakeEnabled && quick.fajrWakeTime === now24) {
+            fireAlert(
+              `fajr-wake-${todayKey}-${quick.fajrWakeTime}`,
+              'alarm',
+              'Fajr Wake-Up Alarm',
+              `Time to wake up for Fajr (${formatTime12h(quick.fajrWakeTime)}).`,
+              iftarSettings.sound || 'adhan_soft',
+              true,
+              5,
+              now24
+            );
+          }
+        }
+      } catch {
+        // Ignore storage read issues
+      }
+
+      // 3. Independent Personal Alarms (with Repeat Days & One-Time auto-disable)
+      const oneTimeTriggeredIds: number[] = [];
       for (const alarm of personalAlarms) {
-        if (!alarm.isEnabled) continue;
+        if (!alarm.isEnabled || !alarm.alarmTime) continue;
+        const repeatList = Array.isArray(alarm.repeatDays) ? alarm.repeatDays : [];
+        const isOneTime = repeatList.length === 0;
+        if (!isOneTime && !repeatList.includes(todayWeekday)) continue;
+
         const targetMin = timeToMinutes(alarm.alarmTime) - (alarm.offsetMinutes || 0);
         const target24 = minutesToTime24(targetMin);
         if (target24 === now24) {
-          fireAlert(
-            `alarm-${alarm.id}-${todayKey}-${target24}`,
-            'alarm',
-            alarm.label,
-            `Scheduled prayer alarm for ${formatTime12h(alarm.alarmTime)}.`,
-            alarm.sound
+          const dedupeKey = `alarm-${alarm.id}-${todayKey}-${target24}`;
+          if (!triggeredAlarmsRef.current.has(dedupeKey)) {
+            fireAlert(
+              dedupeKey,
+              'alarm',
+              alarm.label,
+              `Personal alarm · ${formatTime12h(alarm.alarmTime)}`,
+              alarm.sound || 'adhan_soft',
+              alarm.vibrate !== false,
+              typeof alarm.snoozeMinutes === 'number' ? alarm.snoozeMinutes : 5,
+              now24
+            );
+            if (isOneTime) {
+              oneTimeTriggeredIds.push(alarm.id);
+            }
+          }
+        }
+      }
+
+      if (oneTimeTriggeredIds.length > 0) {
+        setPersonalAlarms((prev) => {
+          const next = prev.map((a) =>
+            oneTimeTriggeredIds.includes(a.id) ? { ...a, isEnabled: false } : a
           );
+          window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
+          return next;
+        });
+        if (userProfile) {
+          for (const id of oneTimeTriggeredIds) {
+            void authFetch(`/api/me/alarms/${id}`, {
+              method: 'PUT',
+              body: JSON.stringify({ isEnabled: false }),
+            }).catch(() => {});
+          }
         }
       }
     };
 
-    const interval = window.setInterval(checkAlarms, 30000);
-    return () => window.clearInterval(interval);
-  }, [iftarSettings, personalAlarms, solarTimes.iftar, userLocation.locality]);
+    checkAlarms();
+    const interval = window.setInterval(checkAlarms, 10000);
+    document.addEventListener('visibilitychange', checkAlarms);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', checkAlarms);
+    };
+  }, [iftarSettings, personalAlarms, solarTimes.iftar, userLocation.locality, userProfile]);
 
   // Discover ALL masjids in the user's current area (PostgreSQL + Live OpenStreetMap)
   useEffect(() => {
@@ -817,7 +1047,7 @@ export default function App() {
   );
 
   const handleSelectLocationPreset = useCallback(
-    (preset: SelectedLocationPreset) => {
+    (preset: SelectedLocationPreset, options?: { silent?: boolean }) => {
       stopGpsWatch();
       setIsSimulating(false);
       lastDiscoverAnchorRef.current = null;
@@ -839,9 +1069,11 @@ export default function App() {
           source: preset.source,
         });
       }
-      showToast(`Discovering all masjids around ${preset.locality}, ${preset.city}`);
+      if (!options?.silent && activeTab !== 'qibla') {
+        showToast(`Discovering all masjids around ${preset.locality}, ${preset.city}`);
+      }
     },
-    [stopGpsWatch, showToast]
+    [stopGpsWatch, showToast, activeTab]
   );
 
   const handleRequestRealGps = useCallback(() => {
@@ -978,6 +1210,152 @@ export default function App() {
     );
   }, [alertsEnabled, handleUpdatePreferences, showToast]);
 
+  const handleRequestAlarmPermission = useCallback(async () => {
+    if (typeof Notification === 'undefined') {
+      showToast('Notifications are not supported in this browser.');
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      const report = await syncOsAlarmSchedules(personalAlarms);
+      setOsScheduleReport(report);
+      if (result === 'granted') {
+        showToast(
+          report.statusMode === 'os_confirmed'
+            ? 'Notification permission granted and confirmed with OS scheduler.'
+            : 'Notification permission granted for active alerts.'
+        );
+      } else {
+        showToast('Notification permission was not granted.');
+      }
+    } catch {
+      showToast('Could not request notification permission.');
+    }
+  }, [personalAlarms, showToast]);
+
+  const handleSavePersonalAlarm = useCallback(
+    async (draft: PersonalAlarmDraft, editId?: number) => {
+      if (typeof editId === 'number') {
+        saveVibratePref(editId, draft.vibrate);
+        setPersonalAlarms((prev) => {
+          const next = prev.map((a) =>
+            a.id === editId
+              ? {
+                  ...a,
+                  label: draft.label,
+                  alarmTime: draft.alarmTime,
+                  repeatDays: draft.repeatDays,
+                  sound: draft.sound,
+                  snoozeMinutes: draft.snoozeMinutes,
+                  vibrate: draft.vibrate,
+                  isEnabled: draft.isEnabled,
+                }
+              : a
+          );
+          window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
+          return next;
+        });
+        if (userProfile) {
+          await authFetch(`/api/me/alarms/${editId}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              label: draft.label,
+              alarmTime: draft.alarmTime,
+              repeatDays: draft.repeatDays,
+              sound: draft.sound,
+              snoozeMinutes: draft.snoozeMinutes,
+              isEnabled: draft.isEnabled,
+            }),
+          }).catch(() => {});
+        }
+        showToast(`Updated "${draft.label}" (${formatTime12h(draft.alarmTime)}).`);
+        return;
+      }
+
+      // Creating a brand-new personal alarm
+      const payload = {
+        alarmType: 'custom' as const,
+        prayerName: null,
+        preferredMasjidId: null,
+        label: draft.label,
+        alarmTime: draft.alarmTime,
+        offsetMinutes: 0,
+        repeatDays: draft.repeatDays,
+        sound: draft.sound,
+        snoozeMinutes: draft.snoozeMinutes,
+        isEnabled: draft.isEnabled,
+      };
+
+      let savedAlarm: UserAlarmInfo | null = null;
+      if (userProfile) {
+        try {
+          const res = await authFetch('/api/me/alarms', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { alarm?: UserAlarmInfo };
+            if (data.alarm) {
+              savedAlarm = { ...data.alarm, vibrate: draft.vibrate };
+            }
+          }
+        } catch {
+          // Fall back to local save
+        }
+      }
+
+      const finalAlarm: UserAlarmInfo = savedAlarm ?? {
+        id: Date.now(),
+        ...payload,
+        vibrate: draft.vibrate,
+      };
+
+      saveVibratePref(finalAlarm.id, draft.vibrate);
+      setPersonalAlarms((prev) => {
+        const next = [finalAlarm, ...prev];
+        window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
+        return next;
+      });
+      showToast(`Saved "${draft.label}" for ${formatTime12h(draft.alarmTime)}.`);
+    },
+    [userProfile, showToast]
+  );
+
+  const handleTogglePersonalAlarm = useCallback(
+    async (alarm: UserAlarmInfo) => {
+      const nextEnabled = !alarm.isEnabled;
+      setPersonalAlarms((prev) => {
+        const next = prev.map((a) =>
+          a.id === alarm.id ? { ...a, isEnabled: nextEnabled } : a
+        );
+        window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
+        return next;
+      });
+      if (userProfile) {
+        await authFetch(`/api/me/alarms/${alarm.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ isEnabled: nextEnabled }),
+        }).catch(() => {});
+      }
+    },
+    [userProfile]
+  );
+
+  const handleDeletePersonalAlarm = useCallback(
+    async (alarmId: number) => {
+      setPersonalAlarms((prev) => {
+        const next = prev.filter((a) => a.id !== alarmId);
+        window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
+        return next;
+      });
+      if (userProfile) {
+        await authFetch(`/api/me/alarms/${alarmId}`, { method: 'DELETE' }).catch(() => {});
+      }
+      showToast('Alarm deleted.');
+    },
+    [userProfile, showToast]
+  );
+
   // Show luxury Bismillah loading screen with full audio on app launch
   if (showLaunchSplash) {
     return (
@@ -1113,33 +1491,34 @@ export default function App() {
           </div>
 
           {/* Desktop Nav Links */}
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-[#55635C] dark:text-slate-300">
+          <nav className="hidden lg:flex items-center gap-5 text-sm font-semibold text-[#55635C] dark:text-slate-300">
             {(
               [
                 { id: 'home', label: t.home },
                 { id: 'map', label: 'Live Map' },
+                { id: 'qibla', label: 'Qibla Finder', withKaabaIcon: true },
                 { id: 'search', label: t.search },
                 { id: 'favourites', label: t.favourites },
                 { id: 'alarms', label: 'Alarms' },
-                { id: 'profile', label: 'Account' },
-              ] as const
+              ] as Array<{ id: AppTab; label: string; withKaabaIcon?: boolean }>
             ).map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => navigateToTab(item.id)}
-                className={`py-1 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 py-1 transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === item.id
                     ? 'text-[#063B2C] dark:text-emerald-300 underline decoration-2 underline-offset-8'
                     : 'hover:text-[#141A17] dark:hover:text-white'
                 }`}
               >
-                {item.label}
+                {item.withKaabaIcon && <KaabaIcon className="h-4 w-4 shrink-0" />}
+                <span>{item.label}</span>
               </button>
             ))}
           </nav>
 
-          {/* Right: Super Admin / Masjid Admin Shortcut, Qibla (desktop), Notification Bell, Account */}
+          {/* Right: Super Admin / Masjid Admin Shortcut, Notification Bell, Account */}
           <div className="flex items-center gap-1.5 shrink-0">
             {isSuperAdmin ? (
               <button
@@ -1162,17 +1541,6 @@ export default function App() {
                 <span>My Masjid</span>
               </button>
             ) : null}
-
-            <button
-              type="button"
-              onClick={() => setShowQiblaModal(true)}
-              aria-label="Open Qibla Direction Compass"
-              title="Qibla Direction"
-              className="hidden lg:inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#F6F2E9] dark:bg-[#132922] px-2.5 text-xs font-bold text-[#063B2C] dark:text-emerald-300 hover:bg-[#ECE5D5] cursor-pointer whitespace-nowrap"
-            >
-              <Compass className="h-4.5 w-4.5 shrink-0" />
-              <span>Qibla</span>
-            </button>
 
             <button
               type="button"
@@ -1248,7 +1616,7 @@ export default function App() {
             }}
             onOpenTimetable={() => setShowTimetableModal(true)}
             onOpenIftarAlarms={() => setShowIftarAlarmsModal(true)}
-            onOpenQibla={() => setShowQiblaModal(true)}
+            onOpenQibla={() => navigateToTab('qibla')}
             onOpenRegisterMasjid={() => setShowMasjidRegModal(true)}
             onOpenLocationPicker={() => setShowLocationPicker(true)}
             onRequestLiveGps={handleRequestRealGps}
@@ -1313,6 +1681,24 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'qibla' && (
+          <QiblaFinderScreen
+            userLocation={userLocation}
+            onSyncAppLocation={(loc) => {
+              handleSelectLocationPreset(
+                {
+                  locality: loc.locality,
+                  city: loc.city,
+                  lat: loc.lat,
+                  lng: loc.lng,
+                  source: loc.source,
+                },
+                { silent: true }
+              );
+            }}
+          />
+        )}
+
         {activeTab === 'search' && (
           <SearchScreen
             activePrayer={activePrayerInfo.prayer}
@@ -1349,11 +1735,12 @@ export default function App() {
             iftarSettings={iftarSettings}
             alarms={personalAlarms}
             nearbyMasjids={allEnrichedMasjids}
+            osScheduleReport={osScheduleReport}
+            onRequestNotificationPermission={handleRequestAlarmPermission}
             onOpenIftarModal={() => setShowIftarAlarmsModal(true)}
-            onUpdateAlarms={(next) => {
-              setPersonalAlarms(next);
-              window.localStorage.setItem(LOCAL_ALARMS_KEY, JSON.stringify(next));
-            }}
+            onSavePersonalAlarm={handleSavePersonalAlarm}
+            onToggleAlarm={handleTogglePersonalAlarm}
+            onDeleteAlarm={handleDeletePersonalAlarm}
           />
         )}
 
@@ -1367,7 +1754,7 @@ export default function App() {
             }}
             onOpenRegisterMasjid={() => setShowMasjidRegModal(true)}
             onOpenIftarAlarms={() => setShowIftarAlarmsModal(true)}
-            onOpenQibla={() => setShowQiblaModal(true)}
+            onOpenQibla={() => navigateToTab('qibla')}
             onGoogleSignIn={handleGoogleSignIn}
             onSignOut={handleSignOut}
             preferences={preferences}
@@ -1386,7 +1773,7 @@ export default function App() {
         )}
       </main>
 
-      {/* MOBILE 5-TAB BOTTOM NAVIGATION BAR: Home | Live Map | Alarms | Qibla | Saved (Account stays in top header) */}
+      {/* MOBILE 5-TAB BOTTOM NAVIGATION BAR: Home | Live Map | Qibla Finder | Alarms | Saved (Account stays in top header) */}
       <nav
         aria-label="Bottom navigation"
         className="safe-bottom fixed inset-x-0 bottom-0 z-[700] border-t border-[#DCE4DF] dark:border-emerald-900/60 bg-white/95 dark:bg-[#081712]/95 px-2 py-1.5 backdrop-blur-md lg:hidden"
@@ -1397,48 +1784,36 @@ export default function App() {
               key: 'home',
               label: 'Home',
               icon: Home,
-              active: !showQiblaModal && activeTab === 'home',
-              onClick: () => {
-                setShowQiblaModal(false);
-                navigateToTab('home');
-              },
+              active: activeTab === 'home',
+              onClick: () => navigateToTab('home'),
             },
             {
               key: 'map',
               label: 'Live Map',
               icon: Map,
-              active: !showQiblaModal && (activeTab === 'map' || activeTab === 'search'),
-              onClick: () => {
-                setShowQiblaModal(false);
-                navigateToTab('map');
-              },
+              active: activeTab === 'map' || activeTab === 'search',
+              onClick: () => navigateToTab('map'),
+            },
+            {
+              key: 'qibla',
+              label: 'Qibla Finder',
+              icon: Compass,
+              active: activeTab === 'qibla',
+              onClick: () => navigateToTab('qibla'),
             },
             {
               key: 'alarms',
               label: 'Alarms',
               icon: AlarmClock,
-              active: !showQiblaModal && activeTab === 'alarms',
-              onClick: () => {
-                setShowQiblaModal(false);
-                navigateToTab('alarms');
-              },
-            },
-            {
-              key: 'qibla',
-              label: 'Qibla',
-              icon: Compass,
-              active: showQiblaModal,
-              onClick: () => setShowQiblaModal(true),
+              active: activeTab === 'alarms',
+              onClick: () => navigateToTab('alarms'),
             },
             {
               key: 'favourites',
               label: 'Saved',
               icon: Heart,
-              active: !showQiblaModal && activeTab === 'favourites',
-              onClick: () => {
-                setShowQiblaModal(false);
-                navigateToTab('favourites');
-              },
+              active: activeTab === 'favourites',
+              onClick: () => navigateToTab('favourites'),
             },
           ].map((item) => {
             const Icon = item.icon;
@@ -1604,13 +1979,64 @@ export default function App() {
         }}
       />
 
-      {showQiblaModal && (
-        <QiblaCompassModal
-          initialLat={userLocation.lat}
-          initialLng={userLocation.lng}
-          initialLabel={`${userLocation.locality}, ${userLocation.city}`}
-          onClose={() => setShowQiblaModal(false)}
-        />
+      {activeRingingAlarm && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="ringing-alarm-title"
+          className="fixed inset-0 z-[1300] flex items-center justify-center bg-[#061812]/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-[#F3C46B]/40 bg-[#063B2C] p-6 text-center text-white shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white/12 text-[#F3C46B] animate-pulse">
+              <AlarmClock className="h-8 w-8" />
+            </div>
+            <p className="mt-3 text-[11px] font-bold uppercase tracking-widest text-[#F3C46B]">
+              Alarm Ringing
+            </p>
+            <p className="mt-1 font-mono-tabular text-4xl font-bold text-white">
+              {formatTime12h(activeRingingAlarm.time24)}
+            </p>
+            <h2
+              id="ringing-alarm-title"
+              className="mt-1.5 font-display-serif text-xl font-bold text-emerald-50"
+            >
+              {activeRingingAlarm.label}
+            </h2>
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              {activeRingingAlarm.snoozeMinutes > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const until = Date.now() + activeRingingAlarm.snoozeMinutes * 60000;
+                    snoozedAlarmsRef.current[activeRingingAlarm.id] = {
+                      until,
+                      label: activeRingingAlarm.label,
+                      time24: activeRingingAlarm.time24,
+                      sound: activeRingingAlarm.sound,
+                      vibrate: activeRingingAlarm.vibrate,
+                      snoozeMinutes: activeRingingAlarm.snoozeMinutes,
+                    };
+                    showToast(
+                      `Snoozed "${activeRingingAlarm.label}" for ${activeRingingAlarm.snoozeMinutes} min.`
+                    );
+                    setActiveRingingAlarm(null);
+                  }}
+                  className="min-h-[46px] w-full rounded-2xl border border-[#F3C46B]/50 bg-white/12 text-sm font-bold text-[#F3C46B] hover:bg-white/20 transition-colors cursor-pointer"
+                >
+                  Snooze ({activeRingingAlarm.snoozeMinutes} min)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveRingingAlarm(null)}
+                className="min-h-[46px] w-full rounded-2xl bg-[#F3C46B] text-sm font-bold text-[#063B2C] hover:bg-[#eab653] transition-colors cursor-pointer"
+              >
+                Dismiss Alarm
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toastMessage && (

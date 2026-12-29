@@ -29,6 +29,7 @@ import {
 } from '../types/masjid';
 import { formatDistanceKm } from '../utils/geo';
 import { CalculatedPrayerWindow, getFormattedDates } from '../utils/prayerEngine';
+import { calculateQiblaDirection } from '../utils/qibla';
 import { SolarPrayerTimes } from '../utils/solarIftar';
 import { formatTime12h } from '../utils/time';
 
@@ -99,6 +100,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const [listFilter, setListFilter] = useState<'all' | 'verified' | 'active'>('all');
   const todayDates = useMemo(() => getFormattedDates(), []);
+  const homeQibla = useMemo(
+    () => calculateQiblaDirection(userLocation.lat, userLocation.lng),
+    [userLocation.lat, userLocation.lng]
+  );
 
   const happeningNowMasjids = useMemo(
     () => masjids.filter((m) => m.jamaatStatus.code === 'happening_now'),
@@ -503,7 +508,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 highlight: true,
               },
               {
-                label: 'Qibla Direction',
+                label: 'Qibla Finder',
+                sublabel: `${homeQibla.bearingRounded}° ${homeQibla.cardinal}`,
                 icon: Compass,
                 onClick: onOpenQibla,
               },
@@ -529,12 +535,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               },
             ].map((action) => {
               const Icon = action.icon;
+              const sublabel = 'sublabel' in action ? action.sublabel : undefined;
               return (
                 <button
                   key={action.label}
                   type="button"
                   onClick={action.onClick}
-                  className={`flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition-colors cursor-pointer ${
+                  className={`flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-3 text-center transition-colors cursor-pointer ${
                     action.highlight
                       ? 'border-[#063B2C] bg-[#063B2C] text-white hover:bg-[#042C21]'
                       : 'border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 text-[#141A17] dark:text-slate-100 hover:bg-[#F6F2E9] dark:hover:bg-[#132922]'
@@ -547,6 +554,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     aria-hidden="true"
                   />
                   <span className="text-xs font-semibold leading-tight">{action.label}</span>
+                  {sublabel && (
+                    <span className="font-mono-tabular text-[10px] font-bold text-[#063B2C] dark:text-emerald-300 leading-none">
+                      {sublabel}
+                    </span>
+                  )}
                 </button>
               );
             })}

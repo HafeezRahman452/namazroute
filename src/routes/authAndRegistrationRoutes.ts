@@ -927,7 +927,7 @@ export function createAuthAndRegistrationRouter(): Router {
           offsetMinutes: Number.isFinite(offsetMinutes) ? Math.min(Math.max(Math.round(offsetMinutes), 0), 60) : 10,
           repeatDays,
           sound: String(body['sound'] ?? 'adhan_soft').slice(0, 40),
-          snoozeMinutes: Number.isFinite(snoozeMinutes) ? Math.min(Math.max(Math.round(snoozeMinutes), 1), 30) : 5,
+          snoozeMinutes: Number.isFinite(snoozeMinutes) ? Math.min(Math.max(Math.round(snoozeMinutes), 0), 30) : 5,
           isEnabled: body['isEnabled'] !== false,
         })
         .returning();
@@ -950,13 +950,24 @@ export function createAuthAndRegistrationRouter(): Router {
       const patch: Record<string, unknown> = { updatedAt: new Date() };
       if (typeof body['isEnabled'] === 'boolean') patch['isEnabled'] = body['isEnabled'];
       if (typeof body['label'] === 'string' && body['label'].trim()) patch['label'] = body['label'].trim().slice(0, 80);
+      if (
+        typeof body['alarmType'] === 'string' &&
+        ['azaan', 'jamaat', 'fajr_wakeup', 'iftar', 'custom'].includes(body['alarmType'])
+      ) {
+        patch['alarmType'] = body['alarmType'];
+      }
       if (typeof body['alarmTime'] === 'string' && TIME_RE.test(body['alarmTime'])) patch['alarmTime'] = body['alarmTime'];
       if (typeof body['sound'] === 'string') patch['sound'] = body['sound'].slice(0, 40);
+      if (Array.isArray(body['repeatDays'])) {
+        patch['repeatDays'] = (body['repeatDays'] as unknown[])
+          .map((d) => String(d).slice(0, 12))
+          .slice(0, 7);
+      }
       if (Number.isFinite(Number(body['offsetMinutes']))) {
         patch['offsetMinutes'] = Math.min(Math.max(Math.round(Number(body['offsetMinutes'])), 0), 60);
       }
       if (Number.isFinite(Number(body['snoozeMinutes']))) {
-        patch['snoozeMinutes'] = Math.min(Math.max(Math.round(Number(body['snoozeMinutes'])), 1), 30);
+        patch['snoozeMinutes'] = Math.min(Math.max(Math.round(Number(body['snoozeMinutes'])), 0), 30);
       }
 
       const updated = await db

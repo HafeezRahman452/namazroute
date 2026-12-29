@@ -41,7 +41,8 @@ const ALARM_SOUNDS = [
   { id: 'adhan_soft', label: 'Makkah Azaan Tone' },
   { id: 'bell_clear', label: 'Clear Masjid Bell' },
   { id: 'gentle_tone', label: 'Gentle Wake Tone' },
-  { id: 'vibrate_only', label: 'Silent / Notification Only' },
+  { id: 'classic_chime', label: 'Classic Alarm Chime' },
+  { id: 'vibrate_only', label: 'Silent / Vibrate Only' },
 ];
 
 export function playAlarmPreviewTone(soundId: string): void {
@@ -58,6 +59,8 @@ export function playAlarmPreviewTone(soundId: string): void {
         ? [523.25, 659.25, 783.99]
         : soundId === 'bell_clear'
         ? [880, 659.25]
+        : soundId === 'classic_chime'
+        ? [783.99, 987.77, 1174.66]
         : [440, 554.37];
 
     freqs.forEach((f, idx) => {

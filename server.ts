@@ -467,7 +467,7 @@ async function startServer() {
         signal: AbortSignal.timeout(3500),
       });
       if (!nomRes.ok) {
-        res.json({ area: 'Current Location', city: 'India' });
+        res.json({ area: 'Current Location', city: 'India', country: '' });
         return;
       }
       const data = (await nomRes.json()) as { address?: Record<string, string> };
@@ -478,11 +478,14 @@ async function startServer() {
         addr['quarter'] ||
         addr['road'] ||
         addr['town'] ||
+        addr['village'] ||
         'Current Area';
-      const city = addr['city'] || addr['state_district'] || addr['state'] || 'India';
-      res.json({ area, city });
+      const city =
+        addr['city'] || addr['town'] || addr['state_district'] || addr['state'] || '';
+      const country = addr['country'] || '';
+      res.json({ area, city: city || country || 'India', country });
     } catch {
-      res.json({ area: 'Current Area', city: 'India' });
+      res.json({ area: 'Current Area', city: 'India', country: '' });
     }
   });
 

@@ -4,7 +4,7 @@ export type AppMode = 'city' | 'highway';
 
 export type SortMode = 'nearest' | 'next_jamaat';
 
-export type AppTab = 'home' | 'map' | 'search' | 'favourites' | 'alarms' | 'profile';
+export type AppTab = 'home' | 'map' | 'qibla' | 'search' | 'favourites' | 'alarms' | 'profile';
 
 export type AppLanguage = 'en' | 'ur' | 'hi' | 'ar';
 
@@ -295,12 +295,13 @@ export interface UserAlarmInfo {
   id: number;
   label: string;
   alarmType: 'azaan' | 'jamaat' | 'fajr_wakeup' | 'iftar' | 'custom';
-  prayerName: PrayerName;
+  prayerName?: PrayerName | null;
   preferredMasjidId: number | null;
   alarmTime: string;
   offsetMinutes: number;
   repeatDays: string[];
   sound: string;
+  vibrate?: boolean;
   snoozeMinutes: number;
   isEnabled: boolean;
 }
