@@ -40,9 +40,11 @@ export interface SelectedLocationPreset {
 interface SplashAndOnboardingProps {
   initialStep?: 'splash' | 'simulator' | 'onboarding' | 'choice' | 'auth' | 'permission';
   currentUser?: UserProfile | null;
+  isGuest?: boolean;
   onComplete: (location: SelectedLocationPreset) => void;
   onAuthSuccess: (payload: AuthSuccessPayload) => void;
   onChooseRegisterUser: () => void;
+  onChooseGuest: () => void;
   onChooseRegisterMasjid: () => void;
   onChooseSignIn: () => void;
   onClearChoice?: () => void;
@@ -164,9 +166,11 @@ function formatGoogleError(err: unknown): string {
 export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
   initialStep = 'splash',
   currentUser = null,
+  isGuest = false,
   onComplete,
   onAuthSuccess,
   onChooseRegisterUser,
+  onChooseGuest,
   onChooseRegisterMasjid,
   onChooseSignIn,
   onClearChoice,
@@ -699,7 +703,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
             </div>
           </div>
 
-          <div className="my-6 space-y-4">
+          <div className="my-5 space-y-3">
             {/* Option 1: Register as User -> Opens Login screen first (with New User tab right beside it) */}
             <button
               type="button"
@@ -712,10 +716,10 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
                 setCameFromAuth(true);
                 setPhase('auth');
               }}
-              className="group flex w-full flex-col rounded-2xl border-[1.5px] border-[#063827]/80 dark:border-emerald-500/60 bg-white/95 dark:bg-slate-900/95 p-5 text-left shadow-sm transition-all hover:border-[#063827] hover:shadow-md active:scale-[0.99] cursor-pointer"
+              className="group flex w-full flex-col rounded-2xl border-[1.5px] border-[#063827]/80 dark:border-emerald-500/60 bg-white/95 dark:bg-slate-900/95 p-4 text-left shadow-sm transition-all hover:border-[#063827] hover:shadow-md active:scale-[0.99] cursor-pointer"
             >
               <div className="flex items-center justify-between">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F5F0E4] dark:bg-emerald-950/80 text-[#063827] dark:text-emerald-300">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F5F0E4] dark:bg-emerald-950/80 text-[#063827] dark:text-emerald-300">
                   <User className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <ArrowRight
@@ -723,24 +727,52 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
                   aria-hidden="true"
                 />
               </div>
-              <p className="font-display-serif mt-4 text-lg font-bold text-[#082E20] dark:text-white">
+              <p className="font-display-serif mt-3 text-lg font-bold text-[#082E20] dark:text-white">
                 Register as User
               </p>
               <p className="mt-1 text-xs leading-relaxed text-[#52625B] dark:text-slate-300">
-                Find nearby Masjids, view Azaan &amp; Jamaat timings, Iftar time, and set personal alarms.
+                Find nearby Masjids, view Azaan &amp; Jamaat timings, Iftar time, Qibla, and sync alarms.
               </p>
             </button>
 
-            {/* Option 2: Register a Masjid (opens Masjid Registration directly — requires account creation) */}
+            {/* Option 2: Continue as Guest (Full user access — no Masjid registration) */}
+            <button
+              type="button"
+              onClick={() => {
+                onChooseGuest();
+                setCameFromAuth(false);
+                setRecentAuthNote({ label: 'Guest User (Full User Access)' });
+                setPhase('permission');
+              }}
+              className="group flex w-full flex-col rounded-2xl border border-[#C8D3CD] dark:border-emerald-800/80 bg-[#F6F2E9]/95 dark:bg-[#10261F]/95 p-4 text-left shadow-xs transition-all hover:border-[#063827] hover:bg-[#EFE9DC] dark:hover:bg-[#153128] active:scale-[0.99] cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-emerald-950/90 text-[#063827] dark:text-[#F3C46B] border border-[#D8CEB8] dark:border-emerald-800">
+                  <Compass className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <ArrowRight
+                  className="h-5 w-5 text-[#063827] dark:text-emerald-300 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </div>
+              <p className="font-display-serif mt-3 text-lg font-bold text-[#082E20] dark:text-white">
+                Continue as Guest
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-[#52625B] dark:text-slate-300">
+                Instant access to Masjids, Live Map, Qibla Finder, Prayer &amp; Personal Alarms without signing up.
+              </p>
+            </button>
+
+            {/* Option 3: Register a Masjid (opens Masjid Registration directly — requires account creation) */}
             <button
               type="button"
               onClick={() => {
                 onChooseRegisterMasjid();
               }}
-              className="group flex w-full flex-col rounded-2xl bg-[#063827] hover:bg-[#042A1D] dark:bg-emerald-800 dark:hover:bg-emerald-700 p-5 text-left text-white shadow-[0_14px_30px_-12px_rgba(6,56,39,0.55)] transition-all active:scale-[0.99] cursor-pointer"
+              className="group flex w-full flex-col rounded-2xl bg-[#063827] hover:bg-[#042A1D] dark:bg-emerald-800 dark:hover:bg-emerald-700 p-4 text-left text-white shadow-[0_14px_30px_-12px_rgba(6,56,39,0.55)] transition-all active:scale-[0.99] cursor-pointer"
             >
               <div className="flex items-center justify-between">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-emerald-100">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-emerald-100">
                   <Building2 className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <ArrowRight
@@ -748,7 +780,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
                   aria-hidden="true"
                 />
               </div>
-              <p className="font-display-serif mt-4 text-lg font-bold text-white">
+              <p className="font-display-serif mt-3 text-lg font-bold text-white">
                 Register a Masjid
               </p>
               <p className="mt-1 text-xs leading-relaxed text-emerald-100/85">
@@ -757,7 +789,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2 text-center">
+          <div className="space-y-1.5 text-center">
             <p className="text-xs text-[#4E5E56] dark:text-slate-300">
               Already registered?{' '}
               <button
@@ -777,7 +809,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
               </button>
             </p>
             <p className="text-[11px] text-[#55635C] dark:text-slate-400">
-              Sign in or create a free account to continue.
+              Continue as Guest anytime, or sign in to sync across devices.
             </p>
           </div>
         </div>
@@ -1411,7 +1443,11 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
   // 5. LOCATION PERMISSION & MANUAL AREA SCREEN (AFTER USER REGISTRATION/LOGIN)
   // =========================================================================
   const signedInSummary =
-    recentAuthNote?.label || currentUser?.email || currentUser?.mobileNumber || currentUser?.displayName;
+    recentAuthNote?.label ||
+    currentUser?.email ||
+    currentUser?.mobileNumber ||
+    currentUser?.displayName ||
+    (isGuest ? 'Guest User (Full User Access)' : undefined);
 
   return (
     <div
@@ -1448,7 +1484,7 @@ export const SplashAndOnboarding: React.FC<SplashAndOnboardingProps> = ({
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#063B2C] dark:text-emerald-400" />
             <div className="min-w-0 text-xs">
               <p className="font-bold text-[#063B2C] dark:text-emerald-200 truncate">
-                Account ready: {signedInSummary}
+                {isGuest && !currentUser ? `Continuing as: ${signedInSummary}` : `Account ready: ${signedInSummary}`}
               </p>
               {recentAuthNote?.recoveryCode && (
                 <p className="mt-0.5 text-[11px] text-[#063B2C]/85 dark:text-emerald-300/90">

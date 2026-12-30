@@ -92,6 +92,7 @@ import {
 } from './utils/time';
 
 const ONBOARDING_KEY = 'smf_onboarded_v2';
+const GUEST_MODE_KEY = 'smf_guest_mode_v1';
 const SPLASH_GUARD_KEY = 'smf_splash_started_ts';
 const PREFS_KEY = 'smf_prefs_v1';
 const FAVS_KEY = 'smf_favs_v1';
@@ -238,6 +239,13 @@ export default function App() {
 
   // Auth, favourites, Iftar & alarms, modals, notifications
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [isGuestMode, setIsGuestMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(GUEST_MODE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [favouriteIds, setFavouriteIds] = useState<string[]>(loadLocalFavs);
@@ -309,6 +317,12 @@ export default function App() {
 
   const hydrateAuthenticatedUser = useCallback((payload: AuthSuccessPayload) => {
     setUserProfile(payload.user);
+    setIsGuestMode(false);
+    try {
+      window.localStorage.removeItem(GUEST_MODE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     if (Array.isArray(payload.favouriteIds) && payload.favouriteIds.length > 0) {
       setFavouriteIds((prev) => Array.from(new Set([...prev, ...payload.favouriteIds!])));
     }
@@ -1177,10 +1191,20 @@ export default function App() {
     }
     await logOut().catch(() => {});
     setUserProfile(null);
+    setIsGuestMode(false);
+    window.localStorage.removeItem(GUEST_MODE_KEY);
     window.localStorage.removeItem(ONBOARDING_KEY);
     setOnboardingStep('choice');
     showToast('Signed out securely.');
   }, [showToast]);
+
+  const handleOpenRegisterMasjid = useCallback(() => {
+    if (!userProfile) {
+      showToast('Guest users cannot register a Masjid. Please sign in or create an account first.');
+      return;
+    }
+    setShowMasjidRegModal(true);
+  }, [userProfile, showToast]);
 
   const alertsEnabled =
     preferences.notifyCityMode || preferences.notifyHighwayMode || iftarSettings.enabled;
@@ -1366,8 +1390,9 @@ export default function App() {
     );
   }
 
-  // Strict registration/login gate (desktop & mobile): no unauthenticated user can enter the main app
-  const requiresAuthGate = !userProfile;
+  // Registration/Login OR Guest User entry gate (Guest gets full user access, no Masjid Registration)
+  const isGuestUser = isGuestMode && !userProfile;
+  const requiresAuthGate = !userProfile && !isGuestMode;
   const effectiveOnboardingStep = onboardingStep ?? (requiresAuthGate ? 'choice' : null);
 
   if (effectiveOnboardingStep) {
@@ -1376,6 +1401,7 @@ export default function App() {
         <SplashAndOnboarding
           initialStep={effectiveOnboardingStep}
           currentUser={userProfile}
+          isGuest={isGuestUser}
           onAuthSuccess={(payload) => {
             hydrateAuthenticatedUser(payload);
             pendingOnboardingActionRef.current = null;
@@ -1384,7 +1410,24 @@ export default function App() {
           onChooseRegisterUser={() => {
             pendingOnboardingActionRef.current = 'register_user';
           }}
+          onChooseGuest={() => {
+            setIsGuestMode(true);
+            try {
+              window.localStorage.setItem(GUEST_MODE_KEY, '1');
+            } catch {
+              // Ignore storage errors
+            }
+            pendingOnboardingActionRef.current = null;
+          }}
           onChooseRegisterMasjid={() => {
+            if (isGuestMode && !userProfile) {
+              setIsGuestMode(false);
+              try {
+                window.localStorage.removeItem(GUEST_MODE_KEY);
+              } catch {
+                // Ignore
+              }
+            }
             pendingOnboardingActionRef.current = 'register_masjid';
             setShowMasjidRegModal(true);
           }}
@@ -1395,7 +1438,7 @@ export default function App() {
             pendingOnboardingActionRef.current = null;
           }}
           onComplete={(loc) => {
-            if (!userProfile) {
+            if (!userProfile && !isGuestMode) {
               setOnboardingStep('choice');
               return;
             }
@@ -1410,7 +1453,7 @@ export default function App() {
         />
 
         <MasjidRegistrationModal
-          isOpen={showMasjidRegModal}
+          isOpen={showMasjidRegModal && !isGuestUser}
           currentUser={userProfile}
           defaultLat={userLocation.lat}
           defaultLng={userLocation.lng}
@@ -1420,6 +1463,8 @@ export default function App() {
           onRegistered={(msg, newUser) => {
             if (newUser) {
               setUserProfile(newUser);
+              setIsGuestMode(false);
+              window.localStorage.removeItem(GUEST_MODE_KEY);
               setOnboardingStep('permission');
             }
             setShowMasjidRegModal(false);
@@ -1617,9 +1662,10 @@ export default function App() {
             onOpenTimetable={() => setShowTimetableModal(true)}
             onOpenIftarAlarms={() => setShowIftarAlarmsModal(true)}
             onOpenQibla={() => navigateToTab('qibla')}
-            onOpenRegisterMasjid={() => setShowMasjidRegModal(true)}
+            onOpenRegisterMasjid={handleOpenRegisterMasjid}
             onOpenLocationPicker={() => setShowLocationPicker(true)}
             onRequestLiveGps={handleRequestRealGps}
+            isGuest={isGuestUser}
           />
         )}
 
@@ -1752,7 +1798,7 @@ export default function App() {
               setAuthModalMode(m);
               setShowAuthModal(true);
             }}
-            onOpenRegisterMasjid={() => setShowMasjidRegModal(true)}
+            onOpenRegisterMasjid={handleOpenRegisterMasjid}
             onOpenIftarAlarms={() => setShowIftarAlarmsModal(true)}
             onOpenQibla={() => navigateToTab('qibla')}
             onGoogleSignIn={handleGoogleSignIn}
@@ -1769,6 +1815,7 @@ export default function App() {
             onOpenSuperAdminLogin={() => setShowSuperAdminLogin(true)}
             onOpenMasjidDashboard={(mId) => setMasjidAdminTargetId(mId)}
             onReplayOnboarding={() => setOnboardingStep('splash')}
+            isGuest={isGuestUser}
           />
         )}
       </main>
@@ -1908,7 +1955,7 @@ export default function App() {
       />
 
       <MasjidRegistrationModal
-        isOpen={showMasjidRegModal}
+        isOpen={showMasjidRegModal && Boolean(userProfile)}
         currentUser={userProfile}
         defaultLat={userLocation.lat}
         defaultLng={userLocation.lng}

@@ -35,6 +35,7 @@ interface ProfileSettingsScreenProps {
   onOpenSuperAdminLogin: () => void;
   onOpenMasjidDashboard: (masjidId: number) => void;
   onReplayOnboarding: () => void;
+  isGuest?: boolean;
 }
 
 const LANGUAGES: Array<{ code: AppLanguage; label: string; native: string }> = [
@@ -57,6 +58,7 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
   onOpenSuperAdminLogin,
   onOpenMasjidDashboard,
   onReplayOnboarding,
+  isGuest = false,
 }) => {
   const isSuperAdmin = userProfile?.role === 'super_admin';
   const memberships = userProfile?.memberships ?? [];
@@ -103,11 +105,18 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
                   </>
                 ) : (
                   <>
-                    <h2 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
-                      Guest User
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                        Guest User
+                      </h2>
+                      {isGuest && (
+                        <span className="rounded-full bg-[#F6F2E9] dark:bg-[#132922] border border-[#C8D3CD] dark:border-emerald-800 px-2.5 py-0.5 text-[10px] font-bold text-[#063B2C] dark:text-emerald-300">
+                          Guest Mode
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-[#55635C] dark:text-slate-400">
-                      Sign in or create a new user account, or register a Masjid.
+                      Full access to Masjids, Qibla, Alarms &amp; Timings. Sign in anytime to sync or register a Masjid.
                     </p>
                   </>
                 )}
@@ -194,8 +203,12 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
             </div>
           )}
 
-          {/* Quick Action Shortcuts */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 border-t border-[#E6EBE8] dark:border-emerald-900/50 pt-4">
+          {/* Quick Action Shortcuts (Register a Masjid hidden for Guest users) */}
+          <div
+            className={`grid grid-cols-1 gap-2.5 ${
+              isGuest || !userProfile ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+            } border-t border-[#E6EBE8] dark:border-emerald-900/50 pt-4`}
+          >
             <button
               type="button"
               onClick={onOpenQibla}
@@ -214,14 +227,16 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
               <span>Iftar &amp; Prayer Alarms</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenRegisterMasjid}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#0C1F19] px-4 text-xs font-bold text-[#063B2C] dark:text-emerald-300 hover:bg-[#F6F2E9] cursor-pointer"
-            >
-              <Building2 className="h-4 w-4" />
-              <span>Register a Masjid</span>
-            </button>
+            {userProfile && !isGuest && (
+              <button
+                type="button"
+                onClick={onOpenRegisterMasjid}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#0C1F19] px-4 text-xs font-bold text-[#063B2C] dark:text-emerald-300 hover:bg-[#F6F2E9] cursor-pointer"
+              >
+                <Building2 className="h-4 w-4" />
+                <span>Register a Masjid</span>
+              </button>
+            )}
           </div>
         </section>
 

@@ -63,6 +63,7 @@ interface HomeScreenProps {
   onOpenRegisterMasjid: () => void;
   onOpenLocationPicker: () => void;
   onRequestLiveGps: () => void;
+  isGuest?: boolean;
 }
 
 const formatPrayerDisplay = (prayer: PrayerName): string => (prayer === 'Asr' ? 'Asar' : prayer);
@@ -97,6 +98,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenRegisterMasjid,
   onOpenLocationPicker,
   onRequestLiveGps,
+  isGuest = false,
 }) => {
   const [listFilter, setListFilter] = useState<'all' | 'verified' | 'active'>('all');
   const todayDates = useMemo(() => getFormattedDates(), []);
@@ -528,11 +530,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 icon: Route,
                 onClick: () => onLaunchMode('highway', true),
               },
-              {
-                label: 'Register Masjid',
-                icon: Building2,
-                onClick: onOpenRegisterMasjid,
-              },
+              isGuest
+                ? {
+                    label: t.favourites,
+                    icon: Heart,
+                    onClick: () => onNavigateTab('favourites'),
+                  }
+                : {
+                    label: 'Register Masjid',
+                    icon: Building2,
+                    onClick: onOpenRegisterMasjid,
+                  },
             ].map((action) => {
               const Icon = action.icon;
               const sublabel = 'sublabel' in action ? action.sublabel : undefined;
