@@ -11,14 +11,15 @@ import {
   Map,
   Shield,
   User,
+  Volume2,
 } from 'lucide-react';
 import { AdminDashboardModal } from './components/AdminDashboardModal';
-import { AlarmsScreen, PersonalAlarmDraft, QUICK_ALARMS_KEY } from './components/AlarmsScreen';
+import { AlarmsScreen, loadQuickPrefs, PersonalAlarmDraft } from './components/AlarmsScreen';
 import { AuthModal, AuthSuccessPayload } from './components/AuthModal';
 import { BismillahSplashScreen } from './components/BismillahSplashScreen';
 import { FavouritesScreen } from './components/FavouritesScreen';
 import { HomeScreen } from './components/HomeScreen';
-import { IftarAndAlarmsModal, playAlarmPreviewTone } from './components/IftarAndAlarmsModal';
+import { IftarAndAlarmsModal } from './components/IftarAndAlarmsModal';
 import { LiveMapScreen } from './components/LiveMapScreen';
 import { LocationPickerModal } from './components/LocationPickerModal';
 import { MasjidAdminDashboardModal } from './components/MasjidAdminDashboardModal';
@@ -37,7 +38,7 @@ import {
 } from './components/SplashAndOnboarding';
 import { SuperAdminLoginModal } from './components/SuperAdminLoginModal';
 import { HYDERABAD_ROUTE_WAYPOINTS } from './data/hyderabadRoute';
-import { isRtlLanguage, TRANSLATIONS } from './i18n/translations';
+import { TRANSLATIONS } from './i18n/translations';
 import {
   auth,
   authFetch,
@@ -77,6 +78,12 @@ import {
 } from './utils/prayerEngine';
 import { calculateLocationSolarTimes } from './utils/solarIftar';
 import {
+  initAlarmAudioUnlock,
+  startAlarmRinging,
+  stopAllAlarmAudio,
+  unlockAlarmAudio,
+} from './utils/alarmAudio';
+import {
   getTodayWeekdayCode,
   hydrateAlarmVibrate,
   OsAlarmScheduleReport,
@@ -88,6 +95,7 @@ import {
   estimateWalkMinutes,
   formatTime12h,
   minutesToTime24,
+  PRAYERS,
   timeToMinutes,
 } from './utils/time';
 
@@ -291,6 +299,7 @@ export default function App() {
     vibrate: boolean;
     snoozeMinutes: number;
   } | null>(null);
+  const [ringingAudioBlocked, setRingingAudioBlocked] = useState(false);
   const snoozedAlarmsRef = useRef<
     Record<
       string,
@@ -308,10 +317,10 @@ export default function App() {
 
   const t = TRANSLATIONS[preferences.language];
 
-  // Sync dark mode and RTL direction on <html>
+  // Sync dark mode and keep layout direction strictly LTR so navigation & icons never mirror
   useEffect(() => {
     document.documentElement.classList.toggle('dark', preferences.darkMode);
-    document.documentElement.dir = isRtlLanguage(preferences.language) ? 'rtl' : 'ltr';
+    document.documentElement.dir = 'ltr';
     document.documentElement.lang = preferences.language;
   }, [preferences.darkMode, preferences.language]);
 
@@ -490,33 +499,33 @@ export default function App() {
     };
   }, [personalAlarms]);
 
-  // Repeat alarm chime & vibration while Ringing Overlay is active
+  // Unlock Web Audio & Makkah Azaan audio element on the very first tap/click anywhere in the app
+  useEffect(() => initAlarmAudioUnlock(), []);
+
+  // Play continuous uninterrupted Makkah Azaan or alarm ringtone while Ringing Overlay is active
   useEffect(() => {
-    if (!activeRingingAlarm) return;
-    const pulse = () => {
-      playAlarmPreviewTone(activeRingingAlarm.sound);
-      if (activeRingingAlarm.vibrate && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate([400, 200, 400]);
-        } catch {
-          // Ignore vibration errors
-        }
+    if (!activeRingingAlarm) {
+      setRingingAudioBlocked(false);
+      stopAllAlarmAudio();
+      return;
+    }
+
+    let cancelled = false;
+    setRingingAudioBlocked(false);
+    void startAlarmRinging(activeRingingAlarm.sound, activeRingingAlarm.vibrate).then((res) => {
+      if (!cancelled && !res.started && activeRingingAlarm.sound !== 'vibrate_only') {
+        setRingingAudioBlocked(true);
       }
-    };
-    const timer = window.setInterval(pulse, 4200);
+    });
+
     return () => {
-      window.clearInterval(timer);
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate(0);
-        } catch {
-          // Ignore
-        }
-      }
+      cancelled = true;
+      stopAllAlarmAudio();
     };
   }, [activeRingingAlarm]);
 
-  // Real-time alarm engine: Automatic Iftar + Automatic Fajr Wake-Up + Independent Personal Alarms + Snooze
+  // 1-second precision Alarm & Azaan Engine:
+  // Snooze + 5-Prayer Automatic Azaan/Jamaat + Automatic Iftar + Automatic Fajr Wake-Up + Personal Alarms
   useEffect(() => {
     const fireAlert = (
       dedupeKey: string,
@@ -560,15 +569,6 @@ export default function App() {
         }
       }
 
-      playAlarmPreviewTone(soundId);
-      if (vibrate && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate([400, 200, 400, 200, 400]);
-        } catch {
-          // Ignore
-        }
-      }
-
       setActiveRingingAlarm({
         id: dedupeKey,
         label: title,
@@ -594,13 +594,14 @@ export default function App() {
 
     const checkAlarms = () => {
       const now = new Date();
-      const now24 = getCurrentLocalTime24();
+      const deviceNow24 = getCurrentLocalTime24();
+      const locationNow24 = getCurrentTime24InTimezone(solarTimes.timezone);
       const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
         now.getDate()
       ).padStart(2, '0')}`;
       const todayWeekday = getTodayWeekdayCode(now);
 
-      // 0. Check Snoozed Alarms first
+      // 0. Check Snoozed Alarms (exact millisecond precision)
       const snoozedEntries = Object.entries(snoozedAlarmsRef.current);
       for (const [key, item] of snoozedEntries) {
         if (now.getTime() >= item.until) {
@@ -609,16 +610,71 @@ export default function App() {
             `snooze-${key}-${now.getTime()}`,
             'alarm',
             `${item.label} (Snoozed)`,
-            `Snoozed alarm ringing at ${formatTime12h(now24)}.`,
+            `Snoozed alarm ringing at ${formatTime12h(deviceNow24)}.`,
             item.sound,
             item.vibrate,
             item.snoozeMinutes,
-            now24
+            deviceNow24
           );
         }
       }
 
-      // 1. Separate Automatic Iftar Alarm (location-based)
+      // Load Automatic Prayer & Fajr Alarm prefs (with real defaults even if never toggled yet)
+      const quick = loadQuickPrefs();
+      const preferredMasjid =
+        (quick.preferredMasjidId
+          ? rawMasjids.find((m) => m.id === quick.preferredMasjidId)
+          : null) ?? rawMasjids[0] ?? null;
+
+      // 1. Automatic 5-Prayer Azaan (Makkah Azaan) & Jamaat Lead Reminders
+      if (quick.azaanAlertEnabled || quick.jamaatLeadMinutes > 0) {
+        const solarMap = {
+          Fajr: solarTimes.fajr,
+          Zohar: solarTimes.zohar,
+          Asr: solarTimes.asr,
+          Maghrib: solarTimes.maghrib,
+          Isha: solarTimes.isha,
+        };
+        for (const prayer of PRAYERS) {
+          const displayPrayer = prayer === 'Asr' ? 'Asar' : prayer;
+          const slot = preferredMasjid?.timings?.[prayer];
+          const azaanTime = slot?.azaan || solarMap[prayer];
+          const masjidTitle = preferredMasjid ? preferredMasjid.name : userLocation.locality;
+
+          if (quick.azaanAlertEnabled && azaanTime && azaanTime === locationNow24) {
+            fireAlert(
+              `azaan-${todayKey}-${prayer}-${azaanTime}`,
+              'alarm',
+              `${displayPrayer} Azaan`,
+              `Makkah Azaan for ${displayPrayer} (${formatTime12h(azaanTime)}) · ${masjidTitle}`,
+              'adhan_soft',
+              true,
+              0,
+              azaanTime
+            );
+          }
+
+          if (quick.jamaatLeadMinutes > 0 && slot?.jamaat) {
+            const leadTarget24 = minutesToTime24(
+              timeToMinutes(slot.jamaat) - quick.jamaatLeadMinutes
+            );
+            if (leadTarget24 === locationNow24) {
+              fireAlert(
+                `jamaat-lead-${todayKey}-${prayer}-${leadTarget24}`,
+                'alarm',
+                `${displayPrayer} Jamaat in ${quick.jamaatLeadMinutes} min`,
+                `${displayPrayer} Jamaat at ${formatTime12h(slot.jamaat)} — ${masjidTitle}`,
+                'bell_clear',
+                true,
+                0,
+                locationNow24
+              );
+            }
+          }
+        }
+      }
+
+      // 2. Separate Automatic Iftar Alarm (location-based solar sunset)
       if (iftarSettings.enabled) {
         const iftarMin = timeToMinutes(solarTimes.iftar);
         const triggers: Array<{ offset: number; label: string }> = [];
@@ -633,47 +689,38 @@ export default function App() {
         }
         for (const trig of triggers) {
           const target24 = minutesToTime24(iftarMin - trig.offset);
-          if (target24 === now24) {
+          if (target24 === locationNow24) {
             fireAlert(
               `iftar-${todayKey}-${trig.offset}`,
               'iftar',
               trig.label,
               `Local Iftar for ${userLocation.locality} is at ${formatTime12h(solarTimes.iftar)}.`,
-              iftarSettings.sound,
-              true,
-              0,
-              now24
-            );
-          }
-        }
-      }
-
-      // 2. Separate Automatic Fajr Wake-Up Alarm (from quick alarm prefs)
-      try {
-        const rawQuick = window.localStorage.getItem(QUICK_ALARMS_KEY);
-        if (rawQuick) {
-          const quick = JSON.parse(rawQuick) as {
-            fajrWakeEnabled?: boolean;
-            fajrWakeTime?: string;
-          };
-          if (quick.fajrWakeEnabled && quick.fajrWakeTime === now24) {
-            fireAlert(
-              `fajr-wake-${todayKey}-${quick.fajrWakeTime}`,
-              'alarm',
-              'Fajr Wake-Up Alarm',
-              `Time to wake up for Fajr (${formatTime12h(quick.fajrWakeTime)}).`,
               iftarSettings.sound || 'adhan_soft',
               true,
-              5,
-              now24
+              0,
+              locationNow24
             );
           }
         }
-      } catch {
-        // Ignore storage read issues
       }
 
-      // 3. Independent Personal Alarms (with Repeat Days & One-Time auto-disable)
+      // 3. Separate Automatic Fajr Wake-Up Alarm (defaults active even before manual toggle)
+      if (quick.fajrWakeEnabled && quick.fajrWakeTime) {
+        if (quick.fajrWakeTime === deviceNow24 || quick.fajrWakeTime === locationNow24) {
+          fireAlert(
+            `fajr-wake-${todayKey}-${quick.fajrWakeTime}`,
+            'alarm',
+            'Fajr Wake-Up Alarm',
+            `Time to wake up for Fajr (${formatTime12h(quick.fajrWakeTime)}).`,
+            iftarSettings.sound || 'adhan_soft',
+            true,
+            5,
+            quick.fajrWakeTime
+          );
+        }
+      }
+
+      // 4. Independent Personal Alarms (1-second precision on device local clock + One-Time auto-disable)
       const oneTimeTriggeredIds: number[] = [];
       for (const alarm of personalAlarms) {
         if (!alarm.isEnabled || !alarm.alarmTime) continue;
@@ -683,7 +730,7 @@ export default function App() {
 
         const targetMin = timeToMinutes(alarm.alarmTime) - (alarm.offsetMinutes || 0);
         const target24 = minutesToTime24(targetMin);
-        if (target24 === now24) {
+        if (target24 === deviceNow24) {
           const dedupeKey = `alarm-${alarm.id}-${todayKey}-${target24}`;
           if (!triggeredAlarmsRef.current.has(dedupeKey)) {
             fireAlert(
@@ -694,7 +741,7 @@ export default function App() {
               alarm.sound || 'adhan_soft',
               alarm.vibrate !== false,
               typeof alarm.snoozeMinutes === 'number' ? alarm.snoozeMinutes : 5,
-              now24
+              deviceNow24
             );
             if (isOneTime) {
               oneTimeTriggeredIds.push(alarm.id);
@@ -723,13 +770,22 @@ export default function App() {
     };
 
     checkAlarms();
-    const interval = window.setInterval(checkAlarms, 10000);
+    const interval = window.setInterval(checkAlarms, 1000);
+    window.addEventListener('focus', checkAlarms);
     document.addEventListener('visibilitychange', checkAlarms);
     return () => {
       window.clearInterval(interval);
+      window.removeEventListener('focus', checkAlarms);
       document.removeEventListener('visibilitychange', checkAlarms);
     };
-  }, [iftarSettings, personalAlarms, solarTimes.iftar, userLocation.locality, userProfile]);
+  }, [
+    iftarSettings,
+    personalAlarms,
+    rawMasjids,
+    solarTimes,
+    userLocation.locality,
+    userProfile,
+  ]);
 
   // Discover ALL masjids in the user's current area (PostgreSQL + Live OpenStreetMap)
   useEffect(() => {
@@ -1259,7 +1315,11 @@ export default function App() {
 
   const handleSavePersonalAlarm = useCallback(
     async (draft: PersonalAlarmDraft, editId?: number) => {
+      unlockAlarmAudio();
       if (typeof editId === 'number') {
+        for (const k of Array.from(triggeredAlarmsRef.current)) {
+          if (k.startsWith(`alarm-${editId}-`)) triggeredAlarmsRef.current.delete(k);
+        }
         saveVibratePref(editId, draft.vibrate);
         setPersonalAlarms((prev) => {
           const next = prev.map((a) =>
@@ -1347,7 +1407,13 @@ export default function App() {
 
   const handleTogglePersonalAlarm = useCallback(
     async (alarm: UserAlarmInfo) => {
+      unlockAlarmAudio();
       const nextEnabled = !alarm.isEnabled;
+      if (nextEnabled) {
+        for (const k of Array.from(triggeredAlarmsRef.current)) {
+          if (k.startsWith(`alarm-${alarm.id}-`)) triggeredAlarmsRef.current.delete(k);
+        }
+      }
       setPersonalAlarms((prev) => {
         const next = prev.map((a) =>
           a.id === alarm.id ? { ...a, isEnabled: nextEnabled } : a
@@ -2038,7 +2104,7 @@ export default function App() {
               <AlarmClock className="h-8 w-8" />
             </div>
             <p className="mt-3 text-[11px] font-bold uppercase tracking-widest text-[#F3C46B]">
-              Alarm Ringing
+              {activeRingingAlarm.sound === 'adhan_soft' ? 'Makkah Azaan Playing' : 'Alarm Ringing'}
             </p>
             <p className="mt-1 font-mono-tabular text-4xl font-bold text-white">
               {formatTime12h(activeRingingAlarm.time24)}
@@ -2050,11 +2116,31 @@ export default function App() {
               {activeRingingAlarm.label}
             </h2>
 
+            {ringingAudioBlocked && (
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAlarmAudio();
+                  void startAlarmRinging(
+                    activeRingingAlarm.sound,
+                    activeRingingAlarm.vibrate
+                  ).then((res) => {
+                    if (res.started) setRingingAudioBlocked(false);
+                  });
+                }}
+                className="mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl bg-white text-xs font-bold text-[#063B2C] hover:bg-emerald-50 transition-colors cursor-pointer"
+              >
+                <Volume2 className="h-4 w-4" />
+                <span>Tap to Play Sound</span>
+              </button>
+            )}
+
             <div className="mt-6 flex flex-col gap-2.5">
               {activeRingingAlarm.snoozeMinutes > 0 && (
                 <button
                   type="button"
                   onClick={() => {
+                    stopAllAlarmAudio();
                     const until = Date.now() + activeRingingAlarm.snoozeMinutes * 60000;
                     snoozedAlarmsRef.current[activeRingingAlarm.id] = {
                       until,
@@ -2076,7 +2162,10 @@ export default function App() {
               )}
               <button
                 type="button"
-                onClick={() => setActiveRingingAlarm(null)}
+                onClick={() => {
+                  stopAllAlarmAudio();
+                  setActiveRingingAlarm(null);
+                }}
                 className="min-h-[46px] w-full rounded-2xl bg-[#F3C46B] text-sm font-bold text-[#063B2C] hover:bg-[#eab653] transition-colors cursor-pointer"
               >
                 Dismiss Alarm

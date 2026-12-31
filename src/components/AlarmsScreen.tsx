@@ -35,9 +35,14 @@ import {
   SNOOZE_OPTIONS,
   WEEKDAYS,
 } from '../utils/alarmEngine';
+import {
+  isAlarmAudioPlaying,
+  playAlarmPreview,
+  stopAllAlarmAudio,
+  unlockAlarmAudio,
+} from '../utils/alarmAudio';
 import { SolarPrayerTimes } from '../utils/solarIftar';
 import { formatTime12h, minutesToTime24, timeToMinutes } from '../utils/time';
-import { playAlarmPreviewTone } from './IftarAndAlarmsModal';
 
 export interface PersonalAlarmDraft {
   label: string;
@@ -64,7 +69,7 @@ interface AlarmsScreenProps {
   onBack?: () => void;
 }
 
-interface QuickAlarmPrefs {
+export interface QuickAlarmPrefs {
   preferredMasjidId: string;
   azaanAlertEnabled: boolean;
   jamaatLeadMinutes: 5 | 10 | 15;
@@ -74,7 +79,7 @@ interface QuickAlarmPrefs {
 
 export const QUICK_ALARMS_KEY = 'smf_quick_alarm_prefs_v1';
 
-const DEFAULT_QUICK_PREFS: QuickAlarmPrefs = {
+export const DEFAULT_QUICK_PREFS: QuickAlarmPrefs = {
   preferredMasjidId: '',
   azaanAlertEnabled: true,
   jamaatLeadMinutes: 10,
@@ -82,7 +87,7 @@ const DEFAULT_QUICK_PREFS: QuickAlarmPrefs = {
   fajrWakeTime: '04:50',
 };
 
-function loadQuickPrefs(): QuickAlarmPrefs {
+export function loadQuickPrefs(): QuickAlarmPrefs {
   try {
     const raw = window.localStorage.getItem(QUICK_ALARMS_KEY);
     return raw
@@ -112,7 +117,8 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
 }) => {
   const [quickPrefs, setQuickPrefs] = useState<QuickAlarmPrefs>(loadQuickPrefs);
   const [choosingMasjid, setChoosingMasjid] = useState(false);
-  const [clockTick, setClockTick] = useState(0);
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
+  const [previewingSoundId, setPreviewingSoundId] = useState<string | null>(null);
 
   // Create / Edit Personal Alarm sheet state
   const [editorOpen, setEditorOpen] = useState(false);
@@ -127,11 +133,37 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
   const [snoozeMinutes, setSnoozeMinutes] = useState<number>(10);
   const [savingAlarm, setSavingAlarm] = useState<boolean>(false);
 
-  // Tick every 30s so "Next Upcoming Alarm" countdown stays fresh
+  // Tick every 1s so device clock & "Next Upcoming Alarm" countdown stay exact to the second
   useEffect(() => {
-    const timer = window.setInterval(() => setClockTick((t) => t + 1), 30000);
+    const timer = window.setInterval(() => {
+      setNowDate(new Date());
+      if (previewingSoundId && !isAlarmAudioPlaying(previewingSoundId)) {
+        setPreviewingSoundId(null);
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
+  }, [previewingSoundId]);
+
+  useEffect(() => {
+    return () => {
+      stopAllAlarmAudio();
+    };
   }, []);
+
+  const handleTogglePreview = async (soundId: string) => {
+    unlockAlarmAudio();
+    const playing = await playAlarmPreview(soundId);
+    setPreviewingSoundId(playing ? soundId : null);
+  };
+
+  const liveClockLabel = useMemo(() => {
+    return nowDate.toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    });
+  }, [nowDate]);
 
   const preferredMasjid = useMemo(() => {
     if (quickPrefs.preferredMasjidId) {
@@ -180,15 +212,18 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
 
   // Soonest upcoming personal alarm
   const nextUpcoming = useMemo(() => {
-    void clockTick;
-    return findSoonestUpcomingAlarm(alarms, new Date());
-  }, [alarms, clockTick]);
+    return findSoonestUpcomingAlarm(alarms, nowDate);
+  }, [alarms, nowDate]);
 
   const openCreateAlarm = () => {
+    unlockAlarmAudio();
+    const soon = new Date(Date.now() + 60000);
+    const soon24 = `${String(soon.getHours()).padStart(2, '0')}:${String(soon.getMinutes()).padStart(2, '0')}`;
+    const parsed = parse24To12Parts(soon24);
     setEditingAlarmId(null);
-    setHour12(6);
-    setMinute(30);
-    setPeriod('AM');
+    setHour12(parsed.hour12);
+    setMinute(parsed.minute);
+    setPeriod(parsed.period);
     setTitleInput('');
     setRepeatDays([...WEEKDAYS]);
     setVibrate(true);
@@ -222,6 +257,9 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
 
   const handleSubmitEditor = async (e: React.FormEvent) => {
     e.preventDefault();
+    unlockAlarmAudio();
+    stopAllAlarmAudio();
+    setPreviewingSoundId(null);
     setSavingAlarm(true);
     try {
       const alarmTime = parts12To24(hour12, minute, period);
@@ -277,11 +315,15 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
 
           <button
             type="button"
-            onClick={() => playAlarmPreviewTone(iftarSettings.sound || 'adhan_soft')}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white/95 dark:bg-[#0C1F19] px-3 text-xs font-semibold text-[#063B2C] dark:text-emerald-300 hover:bg-[#F6F2E9] cursor-pointer"
+            onClick={() => void handleTogglePreview('adhan_soft')}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+              previewingSoundId === 'adhan_soft'
+                ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                : 'border-[#C8D3CD] dark:border-emerald-900 bg-white/95 dark:bg-[#0C1F19] text-[#063B2C] dark:text-emerald-300 hover:bg-[#F6F2E9]'
+            }`}
           >
             <Volume2 className="h-3.5 w-3.5" />
-            <span>Test Tone</span>
+            <span>{previewingSoundId === 'adhan_soft' ? 'Stop Azaan' : 'Test Azaan'}</span>
           </button>
         </div>
 
@@ -289,10 +331,15 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
         <section className="rounded-[20px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/92 dark:bg-[#0C1F19]/92 p-4 shadow-xs backdrop-blur-[2px]">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#9A6B16] dark:text-[#F3C46B]">
-                <Clock className="h-3.5 w-3.5 shrink-0" />
-                <span>Next Upcoming Alarm</span>
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#9A6B16] dark:text-[#F3C46B]">
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                  <span>Next Upcoming Alarm</span>
+                </p>
+                <span className="rounded-lg bg-[#F6F2E9] dark:bg-[#132922] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[#063B2C] dark:text-emerald-300">
+                  Now: {liveClockLabel}
+                </span>
+              </div>
               {nextUpcoming ? (
                 <>
                   <div className="mt-1 flex flex-wrap items-baseline gap-2">
@@ -443,6 +490,19 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleTogglePreview(alarm.sound || 'adhan_soft')}
+                          aria-label={`Preview sound for ${alarm.label}`}
+                          title="Preview alarm sound"
+                          className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                            previewingSoundId === (alarm.sound || 'adhan_soft')
+                              ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                              : 'border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#0C1F19] text-[#063B2C] dark:text-emerald-300 hover:bg-[#ECE5D5]'
+                          }`}
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditAlarm(alarm)}
@@ -888,9 +948,13 @@ export const AlarmsScreen: React.FC<AlarmsScreenProps> = ({
                   </select>
                   <button
                     type="button"
-                    onClick={() => playAlarmPreviewTone(sound)}
+                    onClick={() => void handleTogglePreview(sound)}
                     aria-label="Preview selected alarm ringtone"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F6F2E9] dark:bg-[#132922] border border-[#C8D3CD] dark:border-emerald-900 text-[#063B2C] dark:text-emerald-300 hover:bg-[#ECE5D5] cursor-pointer"
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                      previewingSoundId === sound
+                        ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                        : 'bg-[#F6F2E9] dark:bg-[#132922] border-[#C8D3CD] dark:border-emerald-900 text-[#063B2C] dark:text-emerald-300 hover:bg-[#ECE5D5]'
+                    }`}
                   >
                     <Volume2 className="h-4.5 w-4.5" />
                   </button>

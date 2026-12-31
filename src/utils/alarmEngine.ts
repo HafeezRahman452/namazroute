@@ -7,10 +7,10 @@ export type WeekdayCode = (typeof WEEKDAYS)[number];
 const JS_DAY_TO_CODE: WeekdayCode[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const ALARM_SOUND_OPTIONS = [
-  { id: 'adhan_soft', label: 'Makkah Azaan Tone' },
+  { id: 'adhan_soft', label: 'Makkah Azaan (Full Audio)' },
   { id: 'bell_clear', label: 'Clear Masjid Bell' },
   { id: 'gentle_tone', label: 'Gentle Wake Tone' },
-  { id: 'classic_chime', label: 'Classic Alarm Chime' },
+  { id: 'classic_chime', label: 'Classic Alarm Ring' },
   { id: 'vibrate_only', label: 'Silent / Vibrate Only' },
 ] as const;
 

@@ -20,6 +20,7 @@ import {
   UserLocationState,
   UserProfile,
 } from '../types/masjid';
+import { playAlarmPreview, stopAllAlarmAudio } from '../utils/alarmAudio';
 import { SolarPrayerTimes } from '../utils/solarIftar';
 import { formatTime12h } from '../utils/time';
 
@@ -38,48 +39,18 @@ interface IftarAndAlarmsModalProps {
 }
 
 const ALARM_SOUNDS = [
-  { id: 'adhan_soft', label: 'Makkah Azaan Tone' },
+  { id: 'adhan_soft', label: 'Makkah Azaan (Full Audio)' },
   { id: 'bell_clear', label: 'Clear Masjid Bell' },
   { id: 'gentle_tone', label: 'Gentle Wake Tone' },
-  { id: 'classic_chime', label: 'Classic Alarm Chime' },
+  { id: 'classic_chime', label: 'Classic Alarm Ring' },
   { id: 'vibrate_only', label: 'Silent / Vibrate Only' },
 ];
 
 export function playAlarmPreviewTone(soundId: string): void {
-  if (soundId === 'vibrate_only') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const freqs =
-      soundId === 'adhan_soft'
-        ? [523.25, 659.25, 783.99]
-        : soundId === 'bell_clear'
-        ? [880, 659.25]
-        : soundId === 'classic_chime'
-        ? [783.99, 987.77, 1174.66]
-        : [440, 554.37];
-
-    freqs.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now + idx * 0.18);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.18 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.18 + 0.35);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.18);
-      osc.stop(now + idx * 0.18 + 0.36);
-    });
-  } catch {
-    // Audio playback blocked by browser autoplay policy
-  }
+  void playAlarmPreview(soundId);
 }
+
+export { stopAllAlarmAudio };
 
 export const IftarAndAlarmsModal: React.FC<IftarAndAlarmsModalProps> = ({
   isOpen,

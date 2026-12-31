@@ -187,7 +187,7 @@ export const BismillahSplashScreen: React.FC<BismillahSplashScreenProps> = ({
       {/* Real DOM audio element with playsInline for iOS Safari & mobile Chrome reliability */}
       <audio
         ref={audioRef}
-        src="/audio/bismillah.mp3"
+        src="/audio/bismillah-makkah.mp3"
         preload="auto"
         playsInline
         className="hidden"
