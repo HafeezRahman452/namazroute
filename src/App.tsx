@@ -25,6 +25,7 @@ import { LocationPickerModal } from './components/LocationPickerModal';
 import { MasjidAdminDashboardModal } from './components/MasjidAdminDashboardModal';
 import { MasjidDetailsScreen } from './components/MasjidDetailsScreen';
 import { MasjidRegistrationModal } from './components/MasjidRegistrationModal';
+import { MasjidStaffAuthModal } from './components/MasjidStaffAuthModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrayerTimetableScreen } from './components/PrayerTimetableScreen';
@@ -233,6 +234,7 @@ export default function App() {
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
   const [overrideLocation, setOverrideLocation] = useState<UserLocationState | null>(null);
   const [gpsStatusMessage, setGpsStatusMessage] = useState<string | null>(null);
+  const [gpsUnavailable, setGpsUnavailable] = useState<boolean>(false);
   const gpsWatchIdRef = useRef<number | null>(null);
 
   // Live PostgreSQL + OpenStreetMap area masjids
@@ -270,6 +272,7 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'register' | 'login' | 'recover'>('register');
   const [showMasjidRegModal, setShowMasjidRegModal] = useState(false);
+  const [showMasjidStaffLogin, setShowMasjidStaffLogin] = useState(false);
   const [showIftarAlarmsModal, setShowIftarAlarmsModal] = useState(false);
   const [notifications, setNotifications] = useState<SmartNotificationItem[]>([]);
   const notifiedKeysRef = useRef<Set<string>>(new Set());
@@ -915,25 +918,10 @@ export default function App() {
           jamaat: null,
           isVerified: false,
         };
-        // If an OSM masjid has no committee-entered Jamaat yet, use local solar prayer start time so time is always accurate
-        const solarFallbackStart =
-          displayPrayer === 'Fajr'
-            ? solarTimes.fajr
-            : displayPrayer === 'Zohar'
-            ? solarTimes.zohar
-            : displayPrayer === 'Asr'
-            ? solarTimes.asr
-            : displayPrayer === 'Maghrib'
-            ? solarTimes.maghrib
-            : solarTimes.isha;
-        const isEstimatedTiming = !rawSlot.jamaat;
-        const selectedTiming = isEstimatedTiming
-          ? {
-              azaan: rawSlot.azaan ?? solarFallbackStart,
-              jamaat: minutesToTime24(timeToMinutes(solarFallbackStart) + (displayPrayer === 'Maghrib' ? 5 : 15)),
-              isVerified: false,
-            }
-          : rawSlot;
+        // Never fabricate approximate/estimated timings: only show actual Masjid timings when available
+        const hasRealTiming = Boolean(rawSlot.jamaat || rawSlot.azaan);
+        const isEstimatedTiming = !hasRealTiming;
+        const selectedTiming = rawSlot;
         const jamaatStatus = evaluateMosqueJamaatStatus(
           currentTime,
           selectedTiming.jamaat,
@@ -965,7 +953,6 @@ export default function App() {
     roadRoutes,
     mode,
     activePrayerInfo.prayer,
-    solarTimes,
     currentTime,
     preferences.startingSoonWindowMin,
     preferences.jamaatDurationMin,
@@ -1125,6 +1112,7 @@ export default function App() {
         setOverrideLocation(null);
         setRouteProgress(0.015);
       } else {
+        setGpsUnavailable(false);
         setOverrideLocation({
           lat: preset.lat,
           lng: preset.lng,
@@ -1148,7 +1136,8 @@ export default function App() {
 
   const handleRequestRealGps = useCallback(() => {
     if (!navigator.geolocation) {
-      setGpsStatusMessage('Geolocation is not supported in this browser.');
+      setGpsUnavailable(true);
+      setGpsStatusMessage('Location access is unavailable. Please select your location manually.');
       return;
     }
 
@@ -1159,6 +1148,7 @@ export default function App() {
       return;
     }
 
+    setGpsUnavailable(false);
     setGpsStatusMessage('Starting live GPS tracking...');
     const watchId = navigator.geolocation.watchPosition(
       async (pos) => {
@@ -1177,6 +1167,7 @@ export default function App() {
         }
 
         setIsSimulating(false);
+        setGpsUnavailable(false);
         setOverrideLocation({
           lat: latitude,
           lng: longitude,
@@ -1194,9 +1185,8 @@ export default function App() {
       },
       () => {
         stopGpsWatch();
-        setGpsStatusMessage(
-          'Please enable your location to find nearby Masjids, or select your area manually.'
-        );
+        setGpsUnavailable(true);
+        setGpsStatusMessage('Location access is unavailable. Please select your location manually.');
       },
       { enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }
     );
@@ -1526,6 +1516,7 @@ export default function App() {
           defaultArea={userLocation.locality}
           defaultCity={userLocation.city}
           onClose={() => setShowMasjidRegModal(false)}
+          onOpenStaffLogin={() => setShowMasjidStaffLogin(true)}
           onRegistered={(msg, newUser) => {
             if (newUser) {
               setUserProfile(newUser);
@@ -1538,6 +1529,31 @@ export default function App() {
             lastDiscoverAnchorRef.current = null;
             setRefreshTick((n) => n + 1);
           }}
+        />
+
+        <MasjidStaffAuthModal
+          isOpen={showMasjidStaffLogin}
+          onClose={() => setShowMasjidStaffLogin(false)}
+          onStaffAuthenticated={(payload, targetMasjidId) => {
+            hydrateAuthenticatedUser({
+              user: payload.user,
+              favouriteIds: payload.favouriteIds,
+              iftarSettings: payload.iftarSettings ?? undefined,
+              alarms: payload.alarms,
+            });
+            window.localStorage.setItem(ONBOARDING_KEY, '1');
+            setOnboardingStep(null);
+            setShowMasjidStaffLogin(false);
+            if (targetMasjidId) {
+              setMasjidAdminTargetId(targetMasjidId);
+              showToast('Signed in to your Masjid Dashboard.');
+            } else {
+              showToast(`Welcome, ${payload.user.displayName}!`);
+            }
+          }}
+          onOpenRegisterMasjid={
+            !isGuestUser ? () => setShowMasjidRegModal(true) : undefined
+          }
         />
       </>
     );
@@ -1781,7 +1797,10 @@ export default function App() {
               setRouteProgress(p);
             }}
             onRequestRealGps={handleRequestRealGps}
+            onOpenLocationPicker={() => setShowLocationPicker(true)}
+            gpsUnavailable={gpsUnavailable}
             gpsStatusMessage={gpsStatusMessage}
+            allDbMasjids={allEnrichedMasjids}
             nextHighwayMasjid={nextHighwayMasjid}
             onOpenDetails={(m) => {
               const inList = allEnrichedMasjids.some((x) => x.id === m.id);
@@ -1879,6 +1898,7 @@ export default function App() {
               }
             }}
             onOpenSuperAdminLogin={() => setShowSuperAdminLogin(true)}
+            onOpenMasjidStaffLogin={() => setShowMasjidStaffLogin(true)}
             onOpenMasjidDashboard={(mId) => setMasjidAdminTargetId(mId)}
             onReplayOnboarding={() => setOnboardingStep('splash')}
             isGuest={isGuestUser}
@@ -2028,12 +2048,34 @@ export default function App() {
         defaultArea={userLocation.locality}
         defaultCity={userLocation.city}
         onClose={() => setShowMasjidRegModal(false)}
+        onOpenStaffLogin={() => setShowMasjidStaffLogin(true)}
         onRegistered={(msg, newUser) => {
           if (newUser) setUserProfile(newUser);
           showToast(msg);
           lastDiscoverAnchorRef.current = null;
           setRefreshTick((n) => n + 1);
         }}
+      />
+
+      <MasjidStaffAuthModal
+        isOpen={showMasjidStaffLogin}
+        onClose={() => setShowMasjidStaffLogin(false)}
+        onStaffAuthenticated={(payload, targetMasjidId) => {
+          hydrateAuthenticatedUser({
+            user: payload.user,
+            favouriteIds: payload.favouriteIds,
+            iftarSettings: payload.iftarSettings ?? undefined,
+            alarms: payload.alarms,
+          });
+          setShowMasjidStaffLogin(false);
+          if (targetMasjidId) {
+            setMasjidAdminTargetId(targetMasjidId);
+            showToast('Signed in to your Masjid Dashboard.');
+          } else {
+            showToast(`Welcome, ${payload.user.displayName}!`);
+          }
+        }}
+        onOpenRegisterMasjid={handleOpenRegisterMasjid}
       />
 
       <IftarAndAlarmsModal

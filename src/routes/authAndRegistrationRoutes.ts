@@ -17,10 +17,12 @@ import {
 import {
   ACCESS_RESTRICTED_MESSAGE,
   findDuplicateMasjids,
+  getMaskedActiveMembersForMasjid,
   getUserFullState,
   MAX_MASJID_MEMBERS,
   recordAuditLog,
   recordLoginActivity,
+  searchMasjidsForJoin,
 } from '../db/queries.ts';
 import {
   formatMasjidCode,
@@ -1005,8 +1007,24 @@ export function createAuthAndRegistrationRouter(): Router {
   });
 
   // =========================================================================
-  // 7. DUPLICATE MASJID CHECK & MASJID REGISTRATION (With 2-Member Rule!)
+  // 7. DUPLICATE MASJID CHECK, JOIN SEARCH & MASJID REGISTRATION (2-Member Rule)
   // =========================================================================
+  router.get('/api/masjids/search-for-join', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const q = String(req.query['q'] ?? '').trim().slice(0, 120);
+      const masjidsList = await searchMasjidsForJoin(q);
+      res.json({
+        masjids: masjidsList,
+        maxMembers: MAX_MASJID_MEMBERS,
+        restrictionMessage: ACCESS_RESTRICTED_MESSAGE,
+      });
+    } catch (error) {
+      console.error('Search masjids for join failed:', error);
+      res.status(500).json({ error: 'Failed to search registered Masjids.' });
+    }
+  });
+
   router.post('/api/masjids/check-duplicate', async (req, res) => {
     try {
       const body = req.body as {
@@ -1047,6 +1065,7 @@ export function createAuthAndRegistrationRouter(): Router {
       const body = req.body as {
         requestType?: 'new_masjid' | 'join_existing';
         existingMasjidId?: number;
+        applicantName?: string;
         applicantRole?: string;
         applicantMobile?: string;
         pin?: string;
@@ -1105,6 +1124,7 @@ export function createAuthAndRegistrationRouter(): Router {
           applicantUser = existingUserRows[0];
         } else {
           recoveryCode = generateRecoveryCode();
+          const cleanApplicantName = String(body.applicantName ?? '').trim().slice(0, 80);
           const created = await db
             .insert(users)
             .values({
@@ -1113,8 +1133,8 @@ export function createAuthAndRegistrationRouter(): Router {
               mobileNumber: mobile,
               pinHash: hashSecret(pin),
               recoveryCodeHash: hashSecret(recoveryCode),
-              displayName: `${role.replace('_', ' ')} (${mobile.slice(-4)})`,
-              role: 'user', // Stays 'user' until Super Admin approves!
+              displayName: cleanApplicantName || `${role.replace('_', ' ')} (${mobile.slice(-4)})`,
+              role: 'user', // Stays 'user' until approved!
             })
             .returning();
           const u = created[0];
@@ -1166,6 +1186,7 @@ export function createAuthAndRegistrationRouter(): Router {
         }
 
         if (activeMembers.length >= MAX_MASJID_MEMBERS) {
+          const maskedMembers = await getMaskedActiveMembersForMasjid(targetId);
           await recordAuditLog({
             actorUserId: applicantUser.id,
             actorIdentifier: applicantUser.userCode || mobile,
@@ -1182,6 +1203,7 @@ export function createAuthAndRegistrationRouter(): Router {
             code: 'ACCESS_RESTRICTED_MAX_MEMBERS',
             slotsUsed: activeMembers.length,
             slotsMax: MAX_MASJID_MEMBERS,
+            maskedMembers,
             error: ACCESS_RESTRICTED_MESSAGE,
           });
           return;
@@ -1268,6 +1290,7 @@ export function createAuthAndRegistrationRouter(): Router {
           res.status(409).json({
             code: 'ACCESS_RESTRICTED_MAX_MEMBERS',
             duplicateMasjid: top,
+            maskedMembers: top.maskedMembers,
             error: ACCESS_RESTRICTED_MESSAGE,
           });
           return;
@@ -1375,6 +1398,262 @@ export function createAuthAndRegistrationRouter(): Router {
     } catch (error) {
       console.error('Masjid registration failed:', error);
       res.status(500).json({ error: 'Failed to submit Masjid registration.' });
+    }
+  });
+
+  // =========================================================================
+  // 8. DEDICATED MASJID STAFF LOGIN & FORGOT/RESET 4-DIGIT PIN (Mobile + PIN)
+  // =========================================================================
+  router.post('/api/masjid-auth/login', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = req.body as { mobileNumber?: string; pin?: string };
+      const mobile = normalizeMobile(body.mobileNumber ?? '');
+      const pin = String(body.pin ?? '').trim();
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      if (!isValidMobile(mobile) || !isValidPin(pin)) {
+        res.status(400).json({
+          error: 'Enter your registered 10-digit mobile number and 4-digit PIN.',
+        });
+        return;
+      }
+
+      const rows = await db
+        .select()
+        .from(users)
+        .where(eq(users.mobileNumber, mobile))
+        .limit(1);
+      const userRow = rows[0] ?? null;
+
+      if (!userRow || !verifySecret(pin, userRow.pinHash)) {
+        await recordLoginActivity({
+          userId: userRow?.id ?? null,
+          identifier: mobile,
+          action: 'login_failed',
+          ipAddress,
+          userAgent,
+        });
+        res.status(401).json({ error: 'Invalid mobile number or 4-digit PIN.' });
+        return;
+      }
+
+      const fullState = await getUserFullState(userRow.id);
+      const pendingRequests = await db
+        .select({
+          id: memberRegistrationRequests.id,
+          requestType: memberRegistrationRequests.requestType,
+          masjidId: memberRegistrationRequests.masjidId,
+          masjidName: memberRegistrationRequests.masjidName,
+          area: memberRegistrationRequests.area,
+          city: memberRegistrationRequests.city,
+          applicantRole: memberRegistrationRequests.applicantRole,
+          status: memberRegistrationRequests.status,
+          reviewNotes: memberRegistrationRequests.reviewNotes,
+          createdAt: memberRegistrationRequests.createdAt,
+        })
+        .from(memberRegistrationRequests)
+        .where(eq(memberRegistrationRequests.applicantUserId, userRow.id))
+        .orderBy(desc(memberRegistrationRequests.createdAt))
+        .limit(10);
+
+      const hasStaffAccess = fullState.memberships.length > 0 || userRow.role === 'super_admin';
+      const hasPendingRequest = pendingRequests.some((r) => r.status === 'pending');
+
+      if (!hasStaffAccess && !hasPendingRequest) {
+        res.status(403).json({
+          code: 'NO_MASJID_MEMBERSHIP',
+          error:
+            'This mobile number is not yet linked as an authorised Imam, Muazzin, or Committee Member for any Masjid. Please register a new Masjid or request to join an existing Masjid.',
+        });
+        return;
+      }
+
+      const sessionToken = await createSessionForUser(userRow.id, ipAddress, userAgent);
+
+      await recordLoginActivity({
+        userId: userRow.id,
+        identifier: mobile,
+        action: 'login',
+        ipAddress,
+        userAgent,
+      });
+
+      const primaryMasjidId = fullState.memberships[0]?.masjidId ?? null;
+      if (primaryMasjidId) {
+        await recordAuditLog({
+          actorUserId: userRow.id,
+          actorIdentifier: userRow.userCode || mobile,
+          actorRole: fullState.memberships[0].memberRole,
+          masjidId: primaryMasjidId,
+          action: 'masjid_staff_login',
+          entityType: 'user_session',
+          entityId: userRow.id,
+          details: { method: 'mobile_pin' },
+          ipAddress,
+        });
+      }
+
+      res.json({
+        sessionToken,
+        user: {
+          ...serializeSafeUser(userRow),
+          memberships: fullState.memberships,
+        },
+        ...fullState,
+        primaryMasjidId,
+        pendingRequests,
+        accessStatus: hasStaffAccess ? 'active' : 'pending_approval',
+      });
+    } catch (error) {
+      console.error('Masjid staff login failed:', error);
+      res.status(500).json({ error: 'Masjid staff login failed. Please try again.' });
+    }
+  });
+
+  router.post('/api/masjid-auth/forgot-pin', async (req, res) => {
+    try {
+      const mobile = normalizeMobile(String(req.body?.mobileNumber ?? ''));
+      if (!isValidMobile(mobile)) {
+        res.status(400).json({ error: 'Enter a valid 10-digit registered mobile number.' });
+        return;
+      }
+
+      const rows = await db
+        .select({ id: users.id, userCode: users.userCode })
+        .from(users)
+        .where(eq(users.mobileNumber, mobile))
+        .limit(1);
+
+      if (rows[0]) {
+        await recordLoginActivity({
+          userId: rows[0].id,
+          identifier: mobile,
+          action: 'pin_recovery',
+          ipAddress: getClientIp(req),
+          userAgent: String(req.headers['user-agent'] ?? ''),
+        });
+      }
+
+      // Uniform non-enumerating response
+      res.json({
+        ok: true,
+        message:
+          'If this mobile number is registered for Masjid management, enter your 6-digit Recovery Code below to set a new 4-digit PIN immediately. If you lost your Recovery Code, contact the Super Admin.',
+      });
+    } catch (error) {
+      console.error('Masjid forgot PIN failed:', error);
+      res.status(500).json({ error: 'Could not process Forgot PIN request.' });
+    }
+  });
+
+  router.post('/api/masjid-auth/reset-pin', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = req.body as {
+        mobileNumber?: string;
+        recoveryCode?: string;
+        newPin?: string;
+      };
+      const mobile = normalizeMobile(body.mobileNumber ?? '');
+      const recoveryCode = String(body.recoveryCode ?? '').trim();
+      const newPin = String(body.newPin ?? '').trim();
+      const ipAddress = getClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+
+      if (!isValidMobile(mobile) || !/^\d{6}$/.test(recoveryCode) || !isValidPin(newPin)) {
+        res.status(400).json({
+          error: 'Enter your 10-digit mobile number, 6-digit recovery code, and a new 4-digit numeric PIN.',
+        });
+        return;
+      }
+
+      const rows = await db
+        .select()
+        .from(users)
+        .where(eq(users.mobileNumber, mobile))
+        .limit(1);
+      const userRow = rows[0];
+
+      if (!userRow || !verifySecret(recoveryCode, userRow.recoveryCodeHash)) {
+        res.status(401).json({ error: 'Invalid mobile number or 6-digit recovery code.' });
+        return;
+      }
+
+      const nextRecoveryCode = generateRecoveryCode();
+      await db
+        .update(users)
+        .set({
+          pinHash: hashSecret(newPin),
+          recoveryCodeHash: hashSecret(nextRecoveryCode),
+        })
+        .where(eq(users.id, userRow.id));
+
+      // Revoke all previous sessions
+      await db
+        .update(userSessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(userSessions.userId, userRow.id));
+
+      const sessionToken = await createSessionForUser(userRow.id, ipAddress, userAgent);
+      const fullState = await getUserFullState(userRow.id);
+      const pendingRequests = await db
+        .select({
+          id: memberRegistrationRequests.id,
+          requestType: memberRegistrationRequests.requestType,
+          masjidId: memberRegistrationRequests.masjidId,
+          masjidName: memberRegistrationRequests.masjidName,
+          area: memberRegistrationRequests.area,
+          city: memberRegistrationRequests.city,
+          applicantRole: memberRegistrationRequests.applicantRole,
+          status: memberRegistrationRequests.status,
+          reviewNotes: memberRegistrationRequests.reviewNotes,
+          createdAt: memberRegistrationRequests.createdAt,
+        })
+        .from(memberRegistrationRequests)
+        .where(eq(memberRegistrationRequests.applicantUserId, userRow.id))
+        .orderBy(desc(memberRegistrationRequests.createdAt))
+        .limit(10);
+
+      await recordLoginActivity({
+        userId: userRow.id,
+        identifier: mobile,
+        action: 'pin_recovery',
+        ipAddress,
+        userAgent,
+      });
+
+      const primaryMasjidId = fullState.memberships[0]?.masjidId ?? null;
+      if (primaryMasjidId) {
+        await recordAuditLog({
+          actorUserId: userRow.id,
+          actorIdentifier: userRow.userCode || mobile,
+          actorRole: fullState.memberships[0].memberRole,
+          masjidId: primaryMasjidId,
+          action: 'masjid_staff_pin_reset',
+          entityType: 'user',
+          entityId: userRow.id,
+          details: { method: 'recovery_code' },
+          ipAddress,
+        });
+      }
+
+      res.json({
+        message: 'Your 4-digit PIN has been reset securely. Save your new 6-digit recovery code.',
+        sessionToken,
+        newRecoveryCode: nextRecoveryCode,
+        user: {
+          ...serializeSafeUser(userRow),
+          memberships: fullState.memberships,
+        },
+        ...fullState,
+        primaryMasjidId,
+        pendingRequests,
+      });
+    } catch (error) {
+      console.error('Masjid reset PIN failed:', error);
+      res.status(500).json({ error: 'PIN reset failed. Please try again.' });
     }
   });
 

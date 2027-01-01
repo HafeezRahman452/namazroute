@@ -33,6 +33,7 @@ interface ProfileSettingsScreenProps {
   onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onOpenSuperAdminDashboard: () => void;
   onOpenSuperAdminLogin: () => void;
+  onOpenMasjidStaffLogin?: () => void;
   onOpenMasjidDashboard: (masjidId: number) => void;
   onReplayOnboarding: () => void;
   isGuest?: boolean;
@@ -56,6 +57,7 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
   onUpdatePreferences,
   onOpenSuperAdminDashboard,
   onOpenSuperAdminLogin,
+  onOpenMasjidStaffLogin,
   onOpenMasjidDashboard,
   onReplayOnboarding,
   isGuest = false,
@@ -432,6 +434,16 @@ export const ProfileSettingsScreen: React.FC<ProfileSettingsScreenProps> = ({
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Replay Onboarding</span>
               </button>
+              {onOpenMasjidStaffLogin && (
+                <button
+                  type="button"
+                  onClick={onOpenMasjidStaffLogin}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#063B2C] px-3.5 text-xs font-bold text-white hover:bg-[#08523D] cursor-pointer"
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>Masjid Staff Login (PIN)</span>
+                </button>
+              )}
               {!isSuperAdmin && (
                 <button
                   type="button"

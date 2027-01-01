@@ -475,6 +475,101 @@
   box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.35), 0 10px 24px rgba(15, 23, 42, 0.32);
 }
 
+/* Dedicated Nearby Masjid Mosque Icon Marker (OpenStreetMap Overpass Discovery) */
+.nr-osm-masjid-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nr-osm-masjid-pin:hover {
+  transform: translateY(-4px) scale(1.08);
+}
+
+.nr-osm-masjid-pin.is-selected {
+  transform: translateY(-5px) scale(1.14);
+}
+
+.nr-osm-masjid-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: #063b2c;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(6, 59, 44, 0.35);
+  font-size: 17px;
+  line-height: 1;
+}
+
+.nr-osm-masjid-pin.is-selected .nr-osm-masjid-circle {
+  background: #047857;
+  border-color: #f3c46b;
+  box-shadow: 0 0 0 3px rgba(243, 196, 107, 0.45), 0 8px 18px rgba(6, 59, 44, 0.45);
+}
+
+.nr-osm-masjid-tip {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid #063b2c;
+  margin-top: -1px;
+}
+
+.nr-osm-masjid-pin.is-selected .nr-osm-masjid-tip {
+  border-top-color: #047857;
+}
+
+/* Clean Masjid Information Popup Card inside Leaflet */
+.nr-masjid-popup .leaflet-popup-content-wrapper {
+  border-radius: 16px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #c8d3cd;
+  box-shadow: 0 12px 28px rgba(6, 59, 44, 0.22);
+  background: #ffffff;
+  color: #141a17;
+}
+
+.dark .nr-masjid-popup .leaflet-popup-content-wrapper {
+  background: #0c1f19;
+  color: #f1f5f9;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.nr-masjid-popup .leaflet-popup-tip {
+  background: #ffffff;
+}
+
+.dark .nr-masjid-popup .leaflet-popup-tip {
+  background: #0c1f19;
+}
+
+.nr-masjid-popup .leaflet-popup-content {
+  margin: 0 !important;
+  width: 260px !important;
+}
+
+.nr-masjid-popup .leaflet-popup-close-button {
+  top: 8px !important;
+  right: 8px !important;
+  width: 24px !important;
+  height: 24px !important;
+  line-height: 22px !important;
+  border-radius: 9999px;
+  color: #55635c !important;
+  font-size: 18px !important;
+}
+
+.dark .nr-masjid-popup .leaflet-popup-close-button {
+  color: #cbd5e1 !important;
+}
+
 /* Range slider crisp emerald styling */
 input[type='range'].nr-slider {
   -webkit-appearance: none;

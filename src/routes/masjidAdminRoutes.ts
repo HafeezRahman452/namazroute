@@ -20,6 +20,8 @@ import {
   systemSettings,
   taraweehDailyProgress,
   taraweehSchedules,
+  userIftarSettings,
+  userLocationPreferences,
   users,
 } from '../db/schema.ts';
 import {
@@ -32,10 +34,17 @@ import {
   removeMasjidMemberAtomic,
 } from '../db/queries.ts';
 import {
+  formatUserCode,
+  generateRecoveryCode,
   getClientIp,
+  hashSecret,
   hasMasjidPermission,
+  isValidMobile,
+  isValidPin,
   maskMobile,
+  normalizeMobile,
   VALID_MEMBER_ROLES,
+  verifySecret,
   type MasjidMemberRole,
   type MasjidPermissionKey,
 } from '../lib/security.ts';
@@ -92,6 +101,7 @@ function requireMasjidPermission(permission?: MasjidPermissionKey) {
         'notices',
         'facilities',
         'members_settings',
+        'audit_logs',
       ];
       next();
       return;
@@ -147,11 +157,16 @@ export function createMasjidAdminRouter(): Router {
           return;
         }
 
-        const [members, schedules, timingHist, taraweehProgress, reports, recentAudits] =
+        res.setHeader('Cache-Control', 'no-store');
+        const [membersWithUsers, schedules, timingHist, taraweehProgress, reports, recentAudits, joinRequests] =
           await Promise.all([
             db
-              .select()
+              .select({
+                member: masjidMembers,
+                displayName: users.displayName,
+              })
               .from(masjidMembers)
+              .leftJoin(users, eq(masjidMembers.userId, users.id))
               .where(eq(masjidMembers.masjidId, masjidId))
               .orderBy(desc(masjidMembers.createdAt)),
             db
@@ -165,7 +180,7 @@ export function createMasjidAdminRouter(): Router {
               .from(prayerTimingHistory)
               .where(eq(prayerTimingHistory.masjidId, masjidId))
               .orderBy(desc(prayerTimingHistory.changedAt))
-              .limit(30),
+              .limit(40),
             db
               .select()
               .from(taraweehDailyProgress)
@@ -183,10 +198,25 @@ export function createMasjidAdminRouter(): Router {
               .from(auditLogs)
               .where(eq(auditLogs.masjidId, masjidId))
               .orderBy(desc(auditLogs.createdAt))
-              .limit(25),
+              .limit(60),
+            db
+              .select({
+                req: memberRegistrationRequests,
+                applicantName: users.displayName,
+              })
+              .from(memberRegistrationRequests)
+              .leftJoin(users, eq(memberRegistrationRequests.applicantUserId, users.id))
+              .where(
+                and(
+                  eq(memberRegistrationRequests.masjidId, masjidId),
+                  eq(memberRegistrationRequests.status, 'pending')
+                )
+              )
+              .orderBy(desc(memberRegistrationRequests.createdAt))
+              .limit(15),
           ]);
 
-        const activeMembers = members.filter((m) => m.status === 'active');
+        const activeMembers = membersWithUsers.filter((row) => row.member.status === 'active');
 
         res.json({
           masjid,
@@ -194,10 +224,11 @@ export function createMasjidAdminRouter(): Router {
           allowedPermissions: req.memberPermissions,
           slotsUsed: activeMembers.length,
           slotsMax: MAX_MASJID_MEMBERS,
-          members: members.map((m) => ({
+          members: membersWithUsers.map(({ member: m, displayName }) => ({
             id: m.id,
             masjidId: m.masjidId,
             userId: m.userId,
+            displayName: displayName || m.memberRole.replace('_', ' '),
             memberRole: m.memberRole,
             maskedMobile: maskMobile(m.mobileNumber),
             mobileNumber: user.role === 'super_admin' ? m.mobileNumber : undefined,
@@ -206,6 +237,15 @@ export function createMasjidAdminRouter(): Router {
             createdAt: m.createdAt,
             removedAt: m.removedAt,
             removalReason: m.removalReason,
+          })),
+          pendingJoinRequests: joinRequests.map(({ req: r, applicantName }) => ({
+            id: r.id,
+            requestType: r.requestType,
+            applicantUserId: r.applicantUserId,
+            applicantName: applicantName || r.applicantRole.replace('_', ' '),
+            applicantRole: r.applicantRole,
+            maskedMobile: maskMobile(r.applicantMobile),
+            createdAt: r.createdAt,
           })),
           prayerSchedules: schedules,
           timingHistory: timingHist,
@@ -442,9 +482,16 @@ export function createMasjidAdminRouter(): Router {
           return;
         }
 
+        const now = new Date();
         await db
           .update(masjids)
-          .set({ updatedAt: new Date(), isVerified: true })
+          .set({
+            updatedAt: now,
+            isVerified: true,
+            timingsUpdatedAt: now,
+            timingsUpdatedBy: actorLabel,
+            timingsUpdatedByRole: req.memberRole!,
+          })
           .where(eq(masjids.id, masjidId));
 
         await recordAuditLog({
@@ -461,8 +508,10 @@ export function createMasjidAdminRouter(): Router {
 
         res.json({
           ok: true,
-          message: 'Prayer timings successfully updated!',
+          message: 'Prayer timings successfully updated and published!',
           updatedCount,
+          updatedToday: true,
+          timingsUpdatedAt: now.toISOString(),
         });
       } catch (error) {
         console.error('Update prayer timings failed:', error);
@@ -635,6 +684,72 @@ export function createMasjidAdminRouter(): Router {
     }
   );
 
+  router.put(
+    '/api/masjid-admin/:masjidId/eid-venues/:venueId',
+    requireAuth,
+    requireMasjidPermission('eid_prayer'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const venueId = Number(req.params['venueId']);
+        const user = req.dbUser!;
+        const actorLabel = user.userCode || user.mobileNumber || user.email || String(user.id);
+        if (!Number.isInteger(venueId) || venueId <= 0) {
+          res.status(400).json({ error: 'Invalid venue ID.' });
+          return;
+        }
+        const body = req.body as Record<string, unknown>;
+        const eidType = body['eidType'] === 'Eid-ul-Adha' ? 'Eid-ul-Adha' : 'Eid-ul-Fitr';
+        const venueType = ['Masjid', 'Eidgah', 'Open Ground', 'Other'].includes(String(body['venueType']))
+          ? String(body['venueType'])
+          : 'Masjid';
+        const venueName = String(body['venueName'] ?? '').trim().slice(0, 140);
+        const venueAddress = String(body['venueAddress'] ?? '').trim().slice(0, 300);
+        const eidDate = String(body['eidDate'] ?? '').trim();
+        const prayerTime = String(body['prayerTime'] ?? '').trim();
+        if (!venueName || !venueAddress || !DATE_RE.test(eidDate) || !TIME_RE.test(prayerTime)) {
+          res.status(400).json({
+            error: 'Venue name, address, valid Eid date (YYYY-MM-DD), and prayer time (HH:MM) are required.',
+          });
+          return;
+        }
+        const updated = await db
+          .update(eidPrayerVenues)
+          .set({
+            eidType,
+            venueType,
+            venueName,
+            venueAddress,
+            eidDate,
+            prayerTime,
+            contactNumber: String(body['contactNumber'] ?? '').trim().slice(0, 30),
+            instructions: String(body['instructions'] ?? '').trim().slice(0, 400),
+          })
+          .where(and(eq(eidPrayerVenues.id, venueId), eq(eidPrayerVenues.masjidId, masjidId)))
+          .returning();
+        if (!updated[0]) {
+          res.status(404).json({ error: 'Eid prayer venue not found for this Masjid.' });
+          return;
+        }
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: actorLabel,
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'eid_venue_updated',
+          entityType: 'eid_prayer_venue',
+          entityId: venueId,
+          details: { eidType, venueName, eidDate, prayerTime },
+          ipAddress: getClientIp(req),
+        });
+        res.json({ message: 'Eid prayer venue updated!', venue: updated[0] });
+      } catch (error) {
+        console.error('Update Eid venue failed:', error);
+        res.status(500).json({ error: 'Failed to update Eid prayer venue.' });
+      }
+    }
+  );
+
   router.delete(
     '/api/masjid-admin/:masjidId/eid-venues/:venueId',
     requireAuth,
@@ -643,6 +758,7 @@ export function createMasjidAdminRouter(): Router {
       try {
         const masjidId = req.targetMasjidId!;
         const venueId = Number(req.params['venueId']);
+        const user = req.dbUser!;
         if (!Number.isInteger(venueId) || venueId <= 0) {
           res.status(400).json({ error: 'Invalid venue ID.' });
           return;
@@ -650,6 +766,16 @@ export function createMasjidAdminRouter(): Router {
         await db
           .delete(eidPrayerVenues)
           .where(and(eq(eidPrayerVenues.id, venueId), eq(eidPrayerVenues.masjidId, masjidId)));
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: user.userCode || user.mobileNumber || user.email || String(user.id),
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'eid_venue_deleted',
+          entityType: 'eid_prayer_venue',
+          entityId: venueId,
+          ipAddress: getClientIp(req),
+        });
         res.json({ ok: true });
       } catch (error) {
         console.error('Delete Eid venue failed:', error);
@@ -720,6 +846,68 @@ export function createMasjidAdminRouter(): Router {
     }
   );
 
+  router.put(
+    '/api/masjid-admin/:masjidId/events/:eventId',
+    requireAuth,
+    requireMasjidPermission('events'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const eventId = Number(req.params['eventId']);
+        const user = req.dbUser!;
+        const actorLabel = user.userCode || user.mobileNumber || user.email || String(user.id);
+        if (!Number.isInteger(eventId) || eventId <= 0) {
+          res.status(400).json({ error: 'Invalid event ID.' });
+          return;
+        }
+        const body = req.body as Record<string, unknown>;
+        const title = String(body['title'] ?? '').trim().slice(0, 140);
+        const eventDate = String(body['eventDate'] ?? '').trim();
+        const startTime = String(body['startTime'] ?? '').trim();
+        const endTime = String(body['endTime'] ?? '').trim();
+        const description = String(body['description'] ?? '').trim().slice(0, 800);
+        const additionalInfo = String(body['additionalInfo'] ?? '').trim().slice(0, 400);
+        if (!title || !DATE_RE.test(eventDate) || !TIME_RE.test(startTime) || !description) {
+          res.status(400).json({
+            error: 'Event title, valid date (YYYY-MM-DD), start time (HH:MM), and description are required.',
+          });
+          return;
+        }
+        const updated = await db
+          .update(masjidEvents)
+          .set({
+            title,
+            eventDate,
+            startTime,
+            endTime: TIME_RE.test(endTime) ? endTime : '',
+            description,
+            additionalInfo,
+          })
+          .where(and(eq(masjidEvents.id, eventId), eq(masjidEvents.masjidId, masjidId)))
+          .returning();
+        if (!updated[0]) {
+          res.status(404).json({ error: 'Event not found for this Masjid.' });
+          return;
+        }
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: actorLabel,
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'masjid_event_updated',
+          entityType: 'masjid_event',
+          entityId: eventId,
+          details: { title, eventDate, startTime },
+          ipAddress: getClientIp(req),
+        });
+        res.json({ message: 'Event updated!', event: updated[0] });
+      } catch (error) {
+        console.error('Update event failed:', error);
+        res.status(500).json({ error: 'Failed to update event.' });
+      }
+    }
+  );
+
   router.delete(
     '/api/masjid-admin/:masjidId/events/:eventId',
     requireAuth,
@@ -728,6 +916,7 @@ export function createMasjidAdminRouter(): Router {
       try {
         const masjidId = req.targetMasjidId!;
         const eventId = Number(req.params['eventId']);
+        const user = req.dbUser!;
         if (!Number.isInteger(eventId) || eventId <= 0) {
           res.status(400).json({ error: 'Invalid event ID.' });
           return;
@@ -735,6 +924,16 @@ export function createMasjidAdminRouter(): Router {
         await db
           .delete(masjidEvents)
           .where(and(eq(masjidEvents.id, eventId), eq(masjidEvents.masjidId, masjidId)));
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: user.userCode || user.mobileNumber || user.email || String(user.id),
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'masjid_event_deleted',
+          entityType: 'masjid_event',
+          entityId: eventId,
+          ipAddress: getClientIp(req),
+        });
         res.json({ ok: true });
       } catch (error) {
         console.error('Delete event failed:', error);
@@ -821,16 +1020,36 @@ export function createMasjidAdminRouter(): Router {
     async (req: MasjidAuthorizedRequest, res) => {
       try {
         const masjidId = req.targetMasjidId!;
-        const body = req.body as { ramadanSehri?: string; ramadanIftar?: string };
+        const user = req.dbUser!;
+        const actorLabel = user.userCode || user.mobileNumber || user.email || String(user.id);
+        const body = req.body as { ramadanSehri?: string; ramadanIftar?: string; ramadanNotes?: string };
         const sehri = body.ramadanSehri && TIME_RE.test(body.ramadanSehri) ? body.ramadanSehri : '';
         const iftar = body.ramadanIftar && TIME_RE.test(body.ramadanIftar) ? body.ramadanIftar : '';
+        const ramadanNotes = String(body.ramadanNotes ?? '').trim().slice(0, 500);
 
         await db
           .update(masjids)
-          .set({ ramadanSehri: sehri, ramadanIftar: iftar, updatedAt: new Date() })
+          .set({ ramadanSehri: sehri, ramadanIftar: iftar, ramadanNotes, updatedAt: new Date() })
           .where(eq(masjids.id, masjidId));
 
-        res.json({ message: 'Ramadan Sehri & Iftar info saved!', ramadanSehri: sehri, ramadanIftar: iftar });
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: actorLabel,
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'ramadan_timings_updated',
+          entityType: 'masjid',
+          entityId: masjidId,
+          details: { ramadanSehri: sehri, ramadanIftar: iftar },
+          ipAddress: getClientIp(req),
+        });
+
+        res.json({
+          message: 'Ramadan Sehri & Iftar info saved!',
+          ramadanSehri: sehri,
+          ramadanIftar: iftar,
+          ramadanNotes,
+        });
       } catch (error) {
         console.error('Update Ramadan info failed:', error);
         res.status(500).json({ error: 'Failed to save Ramadan info.' });
@@ -976,6 +1195,7 @@ export function createMasjidAdminRouter(): Router {
       try {
         const masjidId = req.targetMasjidId!;
         const janazaId = Number(req.params['janazaId']);
+        const user = req.dbUser!;
         if (!Number.isInteger(janazaId) || janazaId <= 0) {
           res.status(400).json({ error: 'Invalid Janaza ID.' });
           return;
@@ -983,6 +1203,16 @@ export function createMasjidAdminRouter(): Router {
         await db
           .delete(janazaAnnouncements)
           .where(and(eq(janazaAnnouncements.id, janazaId), eq(janazaAnnouncements.masjidId, masjidId)));
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: user.userCode || user.mobileNumber || user.email || String(user.id),
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'janaza_deleted',
+          entityType: 'janaza_announcement',
+          entityId: janazaId,
+          ipAddress: getClientIp(req),
+        });
         res.json({ ok: true });
       } catch (error) {
         console.error('Delete Janaza failed:', error);
@@ -1047,6 +1277,62 @@ export function createMasjidAdminRouter(): Router {
     }
   );
 
+  router.put(
+    '/api/masjid-admin/:masjidId/notices/:noticeId',
+    requireAuth,
+    requireMasjidPermission('notices'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const noticeId = Number(req.params['noticeId']);
+        const user = req.dbUser!;
+        const actorLabel = user.userCode || user.mobileNumber || user.email || String(user.id);
+        if (!Number.isInteger(noticeId) || noticeId <= 0) {
+          res.status(400).json({ error: 'Invalid notice ID.' });
+          return;
+        }
+        const body = req.body as Record<string, unknown>;
+        const title = String(body['title'] ?? '').trim().slice(0, 140);
+        const noticeBody = String(body['body'] ?? '').trim().slice(0, 800);
+        const category = String(body['category'] ?? 'Community Announcement').trim().slice(0, 60);
+        const expiryDate = String(body['expiryDate'] ?? '').trim();
+        if (!title || !noticeBody) {
+          res.status(400).json({ error: 'Notice title and message are required.' });
+          return;
+        }
+        const updated = await db
+          .update(masjidNotices)
+          .set({
+            category,
+            title,
+            body: noticeBody,
+            expiryDate: DATE_RE.test(expiryDate) ? expiryDate : '',
+          })
+          .where(and(eq(masjidNotices.id, noticeId), eq(masjidNotices.masjidId, masjidId)))
+          .returning();
+        if (!updated[0]) {
+          res.status(404).json({ error: 'Notice not found for this Masjid.' });
+          return;
+        }
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: actorLabel,
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'notice_updated',
+          entityType: 'masjid_notice',
+          entityId: noticeId,
+          details: { category, title, expiryDate },
+          ipAddress: getClientIp(req),
+        });
+        res.json({ message: 'Notice updated!', notice: updated[0] });
+      } catch (error) {
+        console.error('Update notice failed:', error);
+        res.status(500).json({ error: 'Failed to update notice.' });
+      }
+    }
+  );
+
   router.delete(
     '/api/masjid-admin/:masjidId/notices/:noticeId',
     requireAuth,
@@ -1055,6 +1341,7 @@ export function createMasjidAdminRouter(): Router {
       try {
         const masjidId = req.targetMasjidId!;
         const noticeId = Number(req.params['noticeId']);
+        const user = req.dbUser!;
         if (!Number.isInteger(noticeId) || noticeId <= 0) {
           res.status(400).json({ error: 'Invalid notice ID.' });
           return;
@@ -1062,6 +1349,16 @@ export function createMasjidAdminRouter(): Router {
         await db
           .delete(masjidNotices)
           .where(and(eq(masjidNotices.id, noticeId), eq(masjidNotices.masjidId, masjidId)));
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: user.userCode || user.mobileNumber || user.email || String(user.id),
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'notice_deleted',
+          entityType: 'masjid_notice',
+          entityId: noticeId,
+          ipAddress: getClientIp(req),
+        });
         res.json({ ok: true });
       } catch (error) {
         console.error('Delete notice failed:', error);
@@ -1107,6 +1404,412 @@ export function createMasjidAdminRouter(): Router {
       } catch (error) {
         console.error('Update facilities failed:', error);
         res.status(500).json({ error: 'Failed to update Masjid facilities.' });
+      }
+    }
+  );
+
+  // =========================================================================
+  // 13B. TIMING REPORT RESOLUTION, AUDIT LOGS, STAFF (2-MEMBER LIMIT) & PIN
+  // =========================================================================
+  router.post(
+    '/api/masjid-admin/:masjidId/reports/:reportId/resolve',
+    requireAuth,
+    requireMasjidPermission('prayer_timings'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const reportId = Number(req.params['reportId']);
+        const user = req.dbUser!;
+        if (!Number.isInteger(reportId) || reportId <= 0) {
+          res.status(400).json({ error: 'Invalid report ID.' });
+          return;
+        }
+        const status = req.body?.action === 'dismiss' ? 'rejected' : 'approved';
+        const updated = await db
+          .update(masjidReports)
+          .set({ status, resolvedAt: new Date() })
+          .where(and(eq(masjidReports.id, reportId), eq(masjidReports.masjidId, masjidId)))
+          .returning();
+        if (!updated[0]) {
+          res.status(404).json({ error: 'Report not found for this Masjid.' });
+          return;
+        }
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: user.userCode || user.mobileNumber || user.email || String(user.id),
+          actorRole: req.memberRole!,
+          masjidId,
+          action: status === 'approved' ? 'timing_report_resolved' : 'timing_report_dismissed',
+          entityType: 'masjid_report',
+          entityId: reportId,
+          details: { prayerName: updated[0].prayerName },
+          ipAddress: getClientIp(req),
+        });
+        res.json({ ok: true, report: updated[0] });
+      } catch (error) {
+        console.error('Resolve timing report failed:', error);
+        res.status(500).json({ error: 'Failed to update timing report.' });
+      }
+    }
+  );
+
+  router.get(
+    '/api/masjid-admin/:masjidId/audit-logs',
+    requireAuth,
+    requireMasjidPermission('audit_logs'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        res.setHeader('Cache-Control', 'no-store');
+        const masjidId = req.targetMasjidId!;
+        const [logs, timingHist] = await Promise.all([
+          db
+            .select()
+            .from(auditLogs)
+            .where(eq(auditLogs.masjidId, masjidId))
+            .orderBy(desc(auditLogs.createdAt))
+            .limit(100),
+          db
+            .select()
+            .from(prayerTimingHistory)
+            .where(eq(prayerTimingHistory.masjidId, masjidId))
+            .orderBy(desc(prayerTimingHistory.changedAt))
+            .limit(50),
+        ]);
+        res.json({
+          masjidId,
+          auditLogs: logs,
+          timingHistory: timingHist,
+        });
+      } catch (error) {
+        console.error('Load Masjid audit logs failed:', error);
+        res.status(500).json({ error: 'Failed to load Masjid audit logs.' });
+      }
+    }
+  );
+
+  // Add 2nd authorised Masjid Staff member (Committee Member or Super Admin only; strict 2-member cap)
+  router.post(
+    '/api/masjid-admin/:masjidId/staff',
+    requireAuth,
+    requireMasjidPermission('members_settings'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const user = req.dbUser!;
+        if (req.memberRole !== 'committee_member' && req.memberRole !== 'super_admin') {
+          res.status(403).json({
+            error: 'Only a Committee Member or Super Admin can add or remove Masjid staff.',
+          });
+          return;
+        }
+
+        const body = req.body as {
+          displayName?: string;
+          mobileNumber?: string;
+          pin?: string;
+          memberRole?: string;
+        };
+        const mobile = normalizeMobile(body.mobileNumber ?? '');
+        const pin = String(body.pin ?? '').trim();
+        const role = String(body.memberRole ?? '') as MasjidMemberRole;
+        const displayName = String(body.displayName ?? '').trim().slice(0, 80);
+
+        if (!isValidMobile(mobile)) {
+          res.status(400).json({ error: 'Enter a valid 10-digit mobile number for the new staff member.' });
+          return;
+        }
+        if (!VALID_MEMBER_ROLES.has(role)) {
+          res.status(400).json({ error: 'Select a valid role: Committee Member, Imam, or Muazzin.' });
+          return;
+        }
+
+        const existingUsers = await db
+          .select()
+          .from(users)
+          .where(eq(users.mobileNumber, mobile))
+          .limit(1);
+
+        let targetUser = existingUsers[0];
+        let createdRecoveryCode: string | undefined;
+
+        if (!targetUser) {
+          if (!isValidPin(pin)) {
+            res.status(400).json({
+              error: 'Enter an initial 4-digit PIN for this new staff member.',
+            });
+            return;
+          }
+          createdRecoveryCode = generateRecoveryCode();
+          const inserted = await db
+            .insert(users)
+            .values({
+              uid: `mob_${mobile}_${Date.now()}`,
+              email: '',
+              mobileNumber: mobile,
+              pinHash: hashSecret(pin),
+              recoveryCodeHash: hashSecret(createdRecoveryCode),
+              displayName: displayName || `${role.replace('_', ' ')} (${mobile.slice(-4)})`,
+              role: 'user',
+            })
+            .returning();
+          const u = inserted[0];
+          const uCode = formatUserCode(u.id);
+          const patched = await db
+            .update(users)
+            .set({ userCode: uCode })
+            .where(eq(users.id, u.id))
+            .returning();
+          targetUser = patched[0] ?? { ...u, userCode: uCode };
+          await db.insert(userLocationPreferences).values({ userId: targetUser.id }).onConflictDoNothing();
+          await db.insert(userIftarSettings).values({ userId: targetUser.id }).onConflictDoNothing();
+        } else if (displayName && targetUser.displayName !== displayName) {
+          await db.update(users).set({ displayName }).where(eq(users.id, targetUser.id));
+        }
+
+        const actorLabel = user.userCode || user.mobileNumber || user.email || String(user.id);
+        const result = await addMasjidMemberAtomic({
+          masjidId,
+          userId: targetUser.id,
+          mobileNumber: mobile,
+          memberRole: role,
+          assignedBy: actorLabel,
+          actorUserId: user.id,
+          actorRole: req.memberRole!,
+          ipAddress: getClientIp(req),
+        });
+
+        if (!result.ok) {
+          res.status(409).json({ code: result.code, error: result.message });
+          return;
+        }
+
+        res.status(201).json({
+          ok: true,
+          message: `Authorised ${role.replace('_', ' ')} added (${result.slotsUsed}/${MAX_MASJID_MEMBERS} slots used).`,
+          slotsUsed: result.slotsUsed,
+          slotsMax: MAX_MASJID_MEMBERS,
+          recoveryCode: createdRecoveryCode,
+          member: {
+            id: result.member.id,
+            masjidId: result.member.masjidId,
+            userId: result.member.userId,
+            displayName: displayName || targetUser.displayName,
+            memberRole: result.member.memberRole,
+            maskedMobile: maskMobile(mobile),
+            status: result.member.status,
+          },
+        });
+      } catch (error) {
+        console.error('Add masjid staff failed:', error);
+        res.status(500).json({ error: 'Failed to add Masjid staff member.' });
+      }
+    }
+  );
+
+  // Remove another authorised Masjid Staff member (Committee Member or Super Admin only; strictly this masjid_id)
+  router.delete(
+    '/api/masjid-admin/:masjidId/staff/:memberId',
+    requireAuth,
+    requireMasjidPermission('members_settings'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const memberId = Number(req.params['memberId']);
+        const user = req.dbUser!;
+        if (req.memberRole !== 'committee_member' && req.memberRole !== 'super_admin') {
+          res.status(403).json({
+            error: 'Only a Committee Member or Super Admin can remove Masjid staff.',
+          });
+          return;
+        }
+        if (!Number.isInteger(memberId) || memberId <= 0) {
+          res.status(400).json({ error: 'Invalid member ID.' });
+          return;
+        }
+
+        const existing = await db
+          .select()
+          .from(masjidMembers)
+          .where(and(eq(masjidMembers.id, memberId), eq(masjidMembers.masjidId, masjidId)))
+          .limit(1);
+        if (!existing[0]) {
+          res.status(404).json({ error: 'Staff member not found for this Masjid.' });
+          return;
+        }
+        if (existing[0].userId === user.id && req.memberRole !== 'super_admin') {
+          res.status(400).json({
+            error: 'You cannot remove your own active access. Contact Super Admin for self-transfer.',
+          });
+          return;
+        }
+
+        const reason = String(req.body?.reason ?? 'Removed via Masjid Staff Management').trim().slice(0, 200);
+        const result = await removeMasjidMemberAtomic({
+          memberId,
+          removedBy: user.userCode || user.mobileNumber || user.email || String(user.id),
+          removalReason: reason,
+          actorUserId: user.id,
+          actorRole: req.memberRole!,
+          ipAddress: getClientIp(req),
+        });
+        if (!result.ok) {
+          res.status(400).json({ error: result.error });
+          return;
+        }
+
+        res.json({ ok: true, message: 'Staff member removed. A management slot is now open.' });
+      } catch (error) {
+        console.error('Remove masjid staff failed:', error);
+        res.status(500).json({ error: 'Failed to remove Masjid staff member.' });
+      }
+    }
+  );
+
+  // Approve or reject a pending Join Request strictly for THIS masjid_id (Committee Member / Super Admin)
+  router.post(
+    '/api/masjid-admin/:masjidId/join-requests/:requestId/review',
+    requireAuth,
+    requireMasjidPermission('members_settings'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const requestId = Number(req.params['requestId']);
+        const user = req.dbUser!;
+        if (req.memberRole !== 'committee_member' && req.memberRole !== 'super_admin') {
+          res.status(403).json({
+            error: 'Only a Committee Member or Super Admin can approve or reject join requests.',
+          });
+          return;
+        }
+        if (!Number.isInteger(requestId) || requestId <= 0) {
+          res.status(400).json({ error: 'Invalid join request ID.' });
+          return;
+        }
+
+        const rows = await db
+          .select()
+          .from(memberRegistrationRequests)
+          .where(
+            and(
+              eq(memberRegistrationRequests.id, requestId),
+              eq(memberRegistrationRequests.masjidId, masjidId),
+              eq(memberRegistrationRequests.status, 'pending')
+            )
+          )
+          .limit(1);
+        const joinReq = rows[0];
+        if (!joinReq) {
+          res.status(404).json({ error: 'Pending join request not found for this Masjid.' });
+          return;
+        }
+
+        const action = req.body?.action === 'approve' ? 'approved' : 'rejected';
+        const reviewNotes = String(req.body?.reviewNotes ?? '').trim().slice(0, 240);
+        const actorLabel = user.userCode || user.mobileNumber || user.email || String(user.id);
+
+        if (action === 'approved') {
+          const added = await addMasjidMemberAtomic({
+            masjidId,
+            userId: joinReq.applicantUserId,
+            mobileNumber: joinReq.applicantMobile,
+            memberRole: joinReq.applicantRole as MasjidMemberRole,
+            assignedBy: actorLabel,
+            actorUserId: user.id,
+            actorRole: req.memberRole!,
+            ipAddress: getClientIp(req),
+          });
+          if (!added.ok) {
+            res.status(409).json({ code: added.code, error: added.message });
+            return;
+          }
+        }
+
+        await db
+          .update(memberRegistrationRequests)
+          .set({
+            status: action,
+            reviewNotes,
+            reviewedBy: actorLabel,
+            reviewedAt: new Date(),
+          })
+          .where(eq(memberRegistrationRequests.id, requestId));
+
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: actorLabel,
+          actorRole: req.memberRole!,
+          masjidId,
+          action: `join_request_${action}`,
+          entityType: 'member_registration_request',
+          entityId: requestId,
+          details: { applicantRole: joinReq.applicantRole, reviewNotes },
+          ipAddress: getClientIp(req),
+        });
+
+        res.json({
+          ok: true,
+          status: action,
+          message:
+            action === 'approved'
+              ? 'Join request approved! The 2nd authorised member is now active.'
+              : 'Join request rejected.',
+        });
+      } catch (error) {
+        console.error('Review masjid join request failed:', error);
+        res.status(500).json({ error: 'Failed to review join request.' });
+      }
+    }
+  );
+
+  // Change own 4-digit PIN inside Masjid Dashboard
+  router.put(
+    '/api/masjid-admin/:masjidId/change-pin',
+    requireAuth,
+    requireMasjidPermission('members_settings'),
+    async (req: MasjidAuthorizedRequest, res) => {
+      try {
+        const masjidId = req.targetMasjidId!;
+        const user = req.dbUser!;
+        const currentPin = String(req.body?.currentPin ?? '').trim();
+        const newPin = String(req.body?.newPin ?? '').trim();
+
+        if (!isValidPin(newPin)) {
+          res.status(400).json({ error: 'New PIN must be exactly 4 digits.' });
+          return;
+        }
+        if (user.pinHash && !verifySecret(currentPin, user.pinHash)) {
+          res.status(401).json({ error: 'Current 4-digit PIN is incorrect.' });
+          return;
+        }
+
+        const nextRecoveryCode = generateRecoveryCode();
+        await db
+          .update(users)
+          .set({
+            pinHash: hashSecret(newPin),
+            recoveryCodeHash: hashSecret(nextRecoveryCode),
+          })
+          .where(eq(users.id, user.id));
+
+        await recordAuditLog({
+          actorUserId: user.id,
+          actorIdentifier: user.userCode || user.mobileNumber || user.email || String(user.id),
+          actorRole: req.memberRole!,
+          masjidId,
+          action: 'staff_pin_changed',
+          entityType: 'user',
+          entityId: user.id,
+          ipAddress: getClientIp(req),
+        });
+
+        res.json({
+          ok: true,
+          message: 'Your 4-digit PIN has been updated securely.',
+          newRecoveryCode: nextRecoveryCode,
+        });
+      } catch (error) {
+        console.error('Change PIN failed:', error);
+        res.status(500).json({ error: 'Failed to update PIN.' });
       }
     }
   );

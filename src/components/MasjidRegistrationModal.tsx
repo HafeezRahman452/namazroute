@@ -14,6 +14,11 @@ import {
 import { authFetch, setSessionToken } from '../lib/firebase';
 import { MasjidMemberRole, UserProfile } from '../types/masjid';
 
+interface MaskedMemberItem {
+  memberRole: string;
+  maskedMobile: string;
+}
+
 interface DuplicateMatch {
   dbId: number;
   masjidCode: string;
@@ -26,7 +31,23 @@ interface DuplicateMatch {
   distanceMeters: number;
   slotsUsed: number;
   slotsMax: number;
+  maskedMembers?: MaskedMemberItem[];
   matchReason: string;
+}
+
+interface JoinableMasjidItem {
+  dbId: number;
+  masjidCode: string;
+  name: string;
+  area: string;
+  city: string;
+  address: string;
+  pincode: string;
+  isVerified: boolean;
+  approvalStatus: string;
+  slotsUsed: number;
+  slotsMax: number;
+  maskedMembers: MaskedMemberItem[];
 }
 
 interface MasjidRegistrationModalProps {
@@ -38,6 +59,7 @@ interface MasjidRegistrationModalProps {
   defaultCity: string;
   onClose: () => void;
   onRegistered: (msg: string, user?: UserProfile) => void;
+  onOpenStaffLogin?: () => void;
 }
 
 const ROLES: Array<{ id: MasjidMemberRole; shortLabel: string; label: string }> = [
@@ -55,13 +77,23 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
   defaultCity,
   onClose,
   onRegistered,
+  onOpenStaffLogin,
 }) => {
+  const [registrationMode, setRegistrationMode] = useState<'new_masjid' | 'join_existing'>('new_masjid');
   const [viewMode, setViewMode] = useState<'form' | 'duplicate' | 'restricted' | 'success'>('form');
   const [showMapPicker, setShowMapPicker] = useState(false);
 
+  const [applicantName, setApplicantName] = useState(currentUser?.displayName || '');
   const [applicantRole, setApplicantRole] = useState<MasjidMemberRole>('committee_member');
   const [applicantMobile, setApplicantMobile] = useState(currentUser?.mobileNumber || '');
   const [pin, setPin] = useState('');
+
+  // Join Existing Masjid state
+  const [joinQuery, setJoinQuery] = useState('');
+  const [joinLoading, setJoinLoading] = useState(false);
+  const [joinResults, setJoinResults] = useState<JoinableMasjidItem[]>([]);
+  const [selectedJoinMasjid, setSelectedJoinMasjid] = useState<JoinableMasjidItem | null>(null);
+  const [restrictedMembers, setRestrictedMembers] = useState<MaskedMemberItem[]>([]);
 
   const [masjidName, setMasjidName] = useState('');
   const [area, setArea] = useState(defaultArea || '');
@@ -102,9 +134,14 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
 
   useEffect(() => {
     if (isOpen) {
+      setRegistrationMode('new_masjid');
       setViewMode('form');
       setShowMapPicker(false);
+      setApplicantName(currentUser?.displayName || '');
       setApplicantMobile(currentUser?.mobileNumber || '');
+      setSelectedJoinMasjid(null);
+      setJoinQuery('');
+      setRestrictedMembers([]);
       setLat(defaultLat);
       setLng(defaultLng);
       if (!area) setArea(defaultArea);
@@ -117,6 +154,33 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  // Search registered Masjids for Join Existing Masjid tab
+  useEffect(() => {
+    if (!isOpen || registrationMode !== 'join_existing' || viewMode !== 'form') return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setJoinLoading(true);
+      try {
+        const res = await fetch(
+          `/api/masjids/search-for-join?q=${encodeURIComponent(joinQuery.trim())}`,
+          { cache: 'no-store' }
+        );
+        if (res.ok && active) {
+          const data = (await res.json()) as { masjids?: JoinableMasjidItem[] };
+          setJoinResults(data.masjids ?? []);
+        }
+      } catch {
+        // Ignore transient fetch errors
+      } finally {
+        if (active) setJoinLoading(false);
+      }
+    }, 220);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, registrationMode, viewMode, joinQuery]);
 
   // Interactive Leaflet map with draggable pin when user toggles Adjust Map Pin
   useEffect(() => {
@@ -273,6 +337,7 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
         body: JSON.stringify({
           requestType,
           existingMasjidId,
+          applicantName: applicantName.trim() || undefined,
           applicantRole,
           applicantMobile,
           pin: currentUser ? undefined : pin,
@@ -296,6 +361,7 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
         message?: string;
         matches?: DuplicateMatch[];
         duplicateMasjid?: DuplicateMatch;
+        maskedMembers?: MaskedMemberItem[];
         sessionToken?: string;
         recoveryCode?: string;
         user?: UserProfile;
@@ -308,6 +374,9 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
               'Only two authorised members can manage this Masjid. This Masjid already has two registered members.'
           );
           if (data.duplicateMasjid) setDuplicates([data.duplicateMasjid]);
+          setRestrictedMembers(
+            data.maskedMembers || data.duplicateMasjid?.maskedMembers || selectedJoinMasjid?.maskedMembers || []
+          );
           setViewMode('restricted');
           return;
         }
@@ -377,27 +446,46 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
               Registered Authorised Members (Masked)
             </p>
             <div className="mt-2.5 divide-y divide-[#E6EBE8] dark:divide-emerald-900/50 text-xs">
-              <div className="flex items-center justify-between py-2.5">
-                <span className="font-semibold text-[#141A17] dark:text-white">
-                  1. Committee Member
-                </span>
-                <span className="font-mono-tabular text-[#55635C] dark:text-slate-300">
-                  +91 98&bull;&bull;&bull;&bull;&bull;210
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <span className="font-semibold text-[#141A17] dark:text-white">2. Muazzin</span>
-                <span className="font-mono-tabular text-[#55635C] dark:text-slate-300">
-                  +91 97&bull;&bull;&bull;&bull;&bull;845
-                </span>
-              </div>
+              {(restrictedMembers.length > 0
+                ? restrictedMembers
+                : primaryDuplicate?.maskedMembers ?? []
+              ).length > 0 ? (
+                (restrictedMembers.length > 0
+                  ? restrictedMembers
+                  : primaryDuplicate?.maskedMembers ?? []
+                ).map((member, idx) => (
+                  <div key={`${member.memberRole}-${idx}`} className="flex items-center justify-between py-2.5">
+                    <span className="font-semibold text-[#141A17] dark:text-white capitalize">
+                      {idx + 1}. {member.memberRole.replace('_', ' ')}
+                    </span>
+                    <span className="font-mono-tabular text-[#55635C] dark:text-slate-300">
+                      {member.maskedMobile}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="py-2 text-[#55635C] dark:text-slate-400">
+                  Both authorised slots (2/2) for this Masjid are currently filled.
+                </p>
+              )}
             </div>
           </div>
 
           <button
             type="button"
+            onClick={() => {
+              setViewMode('form');
+              setErrorMsg(null);
+            }}
+            className="mt-5 min-h-[44px] w-full rounded-2xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#0C1F19] px-6 text-xs font-bold text-[#141A17] dark:text-white hover:bg-[#F6F2E9] cursor-pointer"
+          >
+            Choose Another Masjid
+          </button>
+
+          <button
+            type="button"
             onClick={onClose}
-            className="mt-6 min-h-[48px] w-full rounded-2xl bg-[#063B2C] px-6 text-sm font-bold text-white hover:bg-[#042C21] cursor-pointer"
+            className="mt-2.5 min-h-[48px] w-full rounded-2xl bg-[#063B2C] px-6 text-sm font-bold text-white hover:bg-[#042C21] cursor-pointer"
           >
             Back to Nearby Masjids
           </button>
@@ -472,11 +560,22 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
 
               <div className="rounded-xl bg-[#F6F2E9] dark:bg-[#132922] px-3.5 py-2.5 text-xs">
                 <p className="text-[11px] text-[#55635C] dark:text-slate-400">
-                  Existing Authorised Member
+                  Existing Authorised Members
                 </p>
-                <p className="mt-0.5 font-semibold text-[#141A17] dark:text-white">
-                  Committee Member &bull; +91 98&bull;&bull;&bull;&bull;&bull;210
-                </p>
+                {primaryDuplicate.maskedMembers && primaryDuplicate.maskedMembers.length > 0 ? (
+                  <div className="mt-1 space-y-1">
+                    {primaryDuplicate.maskedMembers.map((mm, idx) => (
+                      <p key={idx} className="font-semibold text-[#141A17] dark:text-white capitalize">
+                        {mm.memberRole.replace('_', ' ')} &bull;{' '}
+                        <span className="font-mono-tabular">{mm.maskedMobile}</span>
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-0.5 font-semibold text-[#141A17] dark:text-white">
+                    {primaryDuplicate.slotsUsed}/{primaryDuplicate.slotsMax} management slots currently active
+                  </p>
+                )}
               </div>
 
               {isFull ? (
@@ -584,6 +683,251 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
               </button>
             </div>
           ) : (
+            <div className="space-y-3.5">
+              {/* Mode Switcher: Register New Masjid vs Join Existing Masjid */}
+              <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 p-1.5 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegistrationMode('new_masjid');
+                    setErrorMsg(null);
+                  }}
+                  className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    registrationMode === 'new_masjid'
+                      ? 'bg-[#063B2C] text-white shadow-xs'
+                      : 'text-[#141A17] dark:text-slate-300 hover:bg-[#F6F2E9] dark:hover:bg-[#132922]'
+                  }`}
+                >
+                  Register New Masjid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegistrationMode('join_existing');
+                    setErrorMsg(null);
+                  }}
+                  className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    registrationMode === 'join_existing'
+                      ? 'bg-[#063B2C] text-white shadow-xs'
+                      : 'text-[#141A17] dark:text-slate-300 hover:bg-[#F6F2E9] dark:hover:bg-[#132922]'
+                  }`}
+                >
+                  Join Existing Masjid
+                </button>
+              </div>
+
+              {registrationMode === 'join_existing' ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!selectedJoinMasjid) {
+                      setErrorMsg('Please select an existing Masjid from the list below.');
+                      return;
+                    }
+                    if (selectedJoinMasjid.slotsUsed >= selectedJoinMasjid.slotsMax) {
+                      setRestrictedMembers(selectedJoinMasjid.maskedMembers);
+                      setViewMode('restricted');
+                      return;
+                    }
+                    void submitRegistration('join_existing', selectedJoinMasjid.dbId);
+                  }}
+                  className="rounded-[22px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/92 dark:bg-[#0C1F19]/92 p-5 shadow-xs space-y-4 backdrop-blur-[2px]"
+                >
+                  <div>
+                    <label className="block text-xs font-bold text-[#141A17] dark:text-slate-200">
+                      Search Registered Masjid
+                    </label>
+                    <div className="relative mt-1.5">
+                      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635C]" />
+                      <input
+                        type="text"
+                        value={joinQuery}
+                        onChange={(e) => setJoinQuery(e.target.value)}
+                        placeholder="Search by Masjid name, area, city, or code (e.g. MSJ000001)"
+                        className="h-11 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#081712] pl-10 pr-3.5 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Matching Existing Masjids List */}
+                  <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+                    {joinLoading ? (
+                      <p className="py-6 text-center text-xs text-[#55635C]">Searching registered Masjids...</p>
+                    ) : joinResults.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[#55635C]">
+                        No matching registered Masjids found. Switch to &ldquo;Register New Masjid&rdquo; to add it.
+                      </p>
+                    ) : (
+                      joinResults.map((m) => {
+                        const isFull = m.slotsUsed >= m.slotsMax;
+                        const isSelected = selectedJoinMasjid?.dbId === m.dbId;
+                        return (
+                          <button
+                            key={m.dbId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedJoinMasjid(m);
+                              setErrorMsg(null);
+                              if (isFull) {
+                                setRestrictedMembers(m.maskedMembers);
+                                setAccessRestrictedMsg(
+                                  `${m.name} (${m.area}) already has ${m.slotsUsed}/${m.slotsMax} authorised management members. Only existing authorised members can access and manage this Masjid.`
+                                );
+                                setViewMode('restricted');
+                              }
+                            }}
+                            className={`w-full rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'border-2 border-[#063B2C] bg-[#F6F2E9]/70 dark:bg-[#132922]'
+                                : 'border-[#DCE4DF] dark:border-emerald-900/60 bg-white dark:bg-[#081712] hover:bg-[#F6F2E9]/50'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold text-[#141A17] dark:text-white">
+                                  {m.name}
+                                </p>
+                                <p className="truncate text-[11px] text-[#55635C] dark:text-slate-400">
+                                  {m.masjidCode} &bull; {m.area}, {m.city}
+                                </p>
+                              </div>
+                              <span
+                                className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold ${
+                                  isFull
+                                    ? 'bg-[#FCE2E0] text-[#B91C1C]'
+                                    : 'bg-[#063B2C]/10 text-[#063B2C] dark:bg-emerald-900/50 dark:text-emerald-300'
+                                }`}
+                              >
+                                {isFull ? `${m.slotsUsed}/${m.slotsMax} Full` : `${m.slotsUsed}/${m.slotsMax} Slots`}
+                              </span>
+                            </div>
+                            {m.maskedMembers.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {m.maskedMembers.map((mm, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="rounded-lg bg-[#F6F2E9] dark:bg-[#132922] px-2 py-0.5 text-[10px] font-semibold text-[#55635C] dark:text-slate-300 capitalize"
+                                  >
+                                    {mm.memberRole.replace('_', ' ')}: {mm.maskedMobile}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Role Selector */}
+                  <div>
+                    <label className="block text-xs font-bold text-[#141A17] dark:text-slate-200">
+                      Your Role at This Masjid
+                    </label>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {ROLES.map((r) => {
+                        const active = applicantRole === r.id;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => setApplicantRole(r.id)}
+                            className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#063B2C] text-white shadow-xs'
+                                : 'bg-[#F6F2E9] dark:bg-[#132922] text-[#141A17] dark:text-slate-200 hover:bg-[#ECE5D5]'
+                            }`}
+                          >
+                            {r.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {!currentUser && (
+                    <div>
+                      <label className="block text-xs font-bold text-[#141A17] dark:text-slate-200">
+                        Your Full Name *
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g., Maulana Abdul Rahman"
+                        value={applicantName}
+                        onChange={(e) => setApplicantName(e.target.value)}
+                        className="mt-1.5 h-11 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#081712] px-3.5 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#141A17] dark:text-slate-200">
+                        Your Mobile Number *
+                      </label>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        required
+                        placeholder="+91 9876543210"
+                        value={applicantMobile}
+                        onChange={(e) => setApplicantMobile(e.target.value)}
+                        className="mt-1.5 h-11 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#081712] px-3.5 font-mono-tabular text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
+                      />
+                    </div>
+                    {!currentUser && (
+                      <div>
+                        <label className="block text-xs font-bold text-[#141A17] dark:text-slate-200">
+                          4-Digit Login PIN *
+                        </label>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={4}
+                          required
+                          placeholder="••••"
+                          value={pin}
+                          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                          className="mt-1.5 h-11 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#081712] px-3.5 font-mono-tabular text-sm tracking-widest text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {errorMsg && (
+                    <div className="rounded-xl bg-[#FCE2E0] px-3.5 py-2.5 text-xs font-bold text-[#B91C1C]">
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || !selectedJoinMasjid}
+                    className="min-h-[48px] w-full rounded-2xl bg-[#063B2C] px-6 text-sm font-bold text-white shadow-sm hover:bg-[#042C21] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {submitting
+                      ? 'Submitting Request...'
+                      : selectedJoinMasjid
+                      ? `Request Access to ${selectedJoinMasjid.name}`
+                      : 'Select a Masjid to Join'}
+                  </button>
+
+                  {onOpenStaffLogin && (
+                    <div className="pt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenStaffLogin();
+                        }}
+                        className="text-xs font-bold text-[#063B2C] dark:text-emerald-300 underline underline-offset-2 cursor-pointer"
+                      >
+                        Already authorised? Masjid Staff Login (Mobile + 4-Digit PIN)
+                      </button>
+                    </div>
+                  )}
+                </form>
+              ) : (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -616,6 +960,21 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
                   })}
                 </div>
               </div>
+
+              {!currentUser && (
+                <div>
+                  <label className="block text-xs font-bold text-[#141A17] dark:text-slate-200">
+                    Your Full Name *
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g., Haji Mohammed Yousuf"
+                    value={applicantName}
+                    onChange={(e) => setApplicantName(e.target.value)}
+                    className="mt-1.5 h-11 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#081712] px-3.5 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
+                  />
+                </div>
+              )}
 
               {/* Masjid Name */}
               <div>
@@ -882,7 +1241,24 @@ export const MasjidRegistrationModal: React.FC<MasjidRegistrationModalProps> = (
               >
                 {submitting ? 'Submitting...' : 'Submit Registration Request'}
               </button>
+
+              {onOpenStaffLogin && (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenStaffLogin();
+                    }}
+                    className="text-xs font-bold text-[#063B2C] dark:text-emerald-300 underline underline-offset-2 cursor-pointer"
+                  >
+                    Already authorised? Masjid Staff Login (Mobile + 4-Digit PIN)
+                  </button>
+                </div>
+              )}
             </form>
+              )}
+            </div>
           )}
         </div>
       </div>

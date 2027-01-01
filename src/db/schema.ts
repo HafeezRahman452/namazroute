@@ -75,6 +75,10 @@ export const masjids = pgTable('masjids', {
   jumuahJamaat: text('jumuah_jamaat').notNull().default('13:30'),
   ramadanSehri: text('ramadan_sehri').notNull().default(''),
   ramadanIftar: text('ramadan_iftar').notNull().default(''),
+  ramadanNotes: text('ramadan_notes').notNull().default(''),
+  timingsUpdatedAt: timestamp('timings_updated_at'),
+  timingsUpdatedBy: text('timings_updated_by').notNull().default(''),
+  timingsUpdatedByRole: text('timings_updated_by_role').notNull().default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

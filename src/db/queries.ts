@@ -377,8 +377,15 @@ export async function findDuplicateMasjids(params: {
 
   const locMap = new Map(allLocs.map((l) => [l.masjidId, l]));
   const memberCountMap = new Map<number, number>();
+  const maskedMembersByMasjid = new Map<number, Array<{ memberRole: string; maskedMobile: string }>>();
   for (const m of activeMembers) {
     memberCountMap.set(m.masjidId, (memberCountMap.get(m.masjidId) ?? 0) + 1);
+    const list = maskedMembersByMasjid.get(m.masjidId) ?? [];
+    list.push({
+      memberRole: m.memberRole,
+      maskedMobile: maskMobile(m.mobileNumber),
+    });
+    maskedMembersByMasjid.set(m.masjidId, list);
   }
 
   const matches: Array<{
@@ -393,6 +400,7 @@ export async function findDuplicateMasjids(params: {
     distanceMeters: number;
     slotsUsed: number;
     slotsMax: number;
+    maskedMembers: Array<{ memberRole: string; maskedMobile: string }>;
     matchReason: string;
   }> = [];
 
@@ -436,12 +444,99 @@ export async function findDuplicateMasjids(params: {
         distanceMeters: distMeters,
         slotsUsed: memberCountMap.get(m.id) ?? 0,
         slotsMax: MAX_MASJID_MEMBERS,
+        maskedMembers: maskedMembersByMasjid.get(m.id) ?? [],
         matchReason,
       });
     }
   }
 
   return matches.sort((a, b) => a.distanceMeters - b.distanceMeters);
+}
+
+export async function getMaskedActiveMembersForMasjid(masjidId: number) {
+  const active = await db
+    .select({
+      memberRole: masjidMembers.memberRole,
+      mobileNumber: masjidMembers.mobileNumber,
+    })
+    .from(masjidMembers)
+    .where(and(eq(masjidMembers.masjidId, masjidId), eq(masjidMembers.status, 'active')));
+
+  return active.map((m) => ({
+    memberRole: m.memberRole,
+    maskedMobile: maskMobile(m.mobileNumber),
+  }));
+}
+
+export async function searchMasjidsForJoin(query: string) {
+  await ensureSeeded();
+  const trimmed = query.trim();
+
+  const [allMasjids, allLocs, activeMembers] = await Promise.all([
+    trimmed.length >= 2
+      ? db
+          .select()
+          .from(masjids)
+          .where(
+            and(
+              sql`${masjids.approvalStatus} != 'rejected'`,
+              or(
+                ilike(masjids.name, `%${trimmed}%`),
+                ilike(masjids.area, `%${trimmed}%`),
+                ilike(masjids.city, `%${trimmed}%`),
+                ilike(masjids.address, `%${trimmed}%`),
+                ilike(masjids.pincode, `%${trimmed}%`),
+                ilike(masjids.masjidCode, `%${trimmed}%`)
+              )
+            )
+          )
+          .orderBy(desc(masjids.isVerified), masjids.name)
+          .limit(25)
+      : db
+          .select()
+          .from(masjids)
+          .where(sql`${masjids.approvalStatus} != 'rejected'`)
+          .orderBy(desc(masjids.isVerified), masjids.name)
+          .limit(20),
+    db.select().from(masjidLocations),
+    db
+      .select({
+        masjidId: masjidMembers.masjidId,
+        memberRole: masjidMembers.memberRole,
+        mobileNumber: masjidMembers.mobileNumber,
+      })
+      .from(masjidMembers)
+      .where(eq(masjidMembers.status, 'active')),
+  ]);
+
+  const locMap = new Map(allLocs.map((l) => [l.masjidId, l]));
+  const membersByMasjid = new Map<number, Array<{ memberRole: string; maskedMobile: string }>>();
+  for (const m of activeMembers) {
+    const arr = membersByMasjid.get(m.masjidId) ?? [];
+    arr.push({ memberRole: m.memberRole, maskedMobile: maskMobile(m.mobileNumber) });
+    membersByMasjid.set(m.masjidId, arr);
+  }
+
+  return allMasjids.map((m) => {
+    const loc = locMap.get(m.id);
+    const masked = membersByMasjid.get(m.id) ?? [];
+    return {
+      dbId: m.id,
+      masjidCode: m.masjidCode || formatMasjidCode(m.id),
+      name: m.name,
+      area: m.area,
+      city: m.city,
+      address: m.address,
+      pincode: m.pincode,
+      isVerified: m.isVerified,
+      approvalStatus: m.approvalStatus,
+      lat: loc?.lat ?? 0,
+      lng: loc?.lng ?? 0,
+      slotsUsed: masked.length,
+      slotsMax: MAX_MASJID_MEMBERS,
+      maskedMembers: masked,
+    };
+  });
 }
 
 /**
@@ -554,6 +649,7 @@ export async function removeMasjidMemberAtomic(params: {
   removedBy: string;
   removalReason: string;
   actorUserId?: number | null;
+  actorRole?: string;
   ipAddress?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   return db.transaction(async (tx) => {
@@ -593,7 +689,7 @@ export async function removeMasjidMemberAtomic(params: {
     await tx.insert(auditLogs).values({
       actorUserId: params.actorUserId ?? null,
       actorIdentifier: params.removedBy,
-      actorRole: 'super_admin',
+      actorRole: params.actorRole || 'super_admin',
       masjidId: member.masjidId,
       action: 'masjid_member_removed',
       entityType: 'masjid_member',
@@ -752,6 +848,21 @@ export async function getAllMasjidsWithDetails(includePending = false) {
           (n) => !n.expiryDate || n.expiryDate >= todayYmd
         );
 
+        // Compute real "Updated Today" status for Namaz/Azan/Iqamah updates in Masjid local timezone
+        const staffUpdatedTimings = rows
+          .filter((r) => r.updatedBy && r.updatedBy !== 'verified-seed' && r.updatedBy !== 'pending-registration')
+          .map((r) => r.updatedAt)
+          .filter((d): d is Date => d instanceof Date);
+        const latestTimingUpdate: Date | null =
+          m.timingsUpdatedAt instanceof Date
+            ? m.timingsUpdatedAt
+            : staffUpdatedTimings.length > 0
+            ? staffUpdatedTimings.sort((a, b) => b.getTime() - a.getTime())[0]
+            : null;
+        const updatedToday = Boolean(
+          latestTimingUpdate && getDateYmdInTimezone(tz, latestTimingUpdate) === todayYmd
+        );
+
         return {
           id: `db-${m.id}`,
           dbId: m.id,
@@ -778,6 +889,11 @@ export async function getAllMasjidsWithDetails(includePending = false) {
           jumuahJamaat: m.jumuahJamaat,
           ramadanSehri: m.ramadanSehri,
           ramadanIftar: m.ramadanIftar,
+          ramadanNotes: m.ramadanNotes || '',
+          updatedToday,
+          updatedTodayLabel: updatedToday ? 'Updated Today' : '',
+          timingsUpdatedAt: latestTimingUpdate ? latestTimingUpdate.toISOString() : null,
+          timingsUpdatedByRole: m.timingsUpdatedByRole || '',
           lat: loc.lat,
           lng: loc.lng,
           roadName: loc.roadName,

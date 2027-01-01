@@ -63,6 +63,8 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
 // Simple in-memory cache for OpenStreetMap Overpass area discovery (15 min TTL)
 interface OsmMasjidItem {
   id: string;
+  osmType?: 'node' | 'way' | 'relation';
+  osmId?: number;
   source: 'osm';
   name: string;
   area: string;
@@ -71,6 +73,10 @@ interface OsmMasjidItem {
   address: string;
   landmark?: string;
   contactPhone: string;
+  phone?: string;
+  website?: string;
+  openingHours?: string;
+  denomination?: string;
   imageUrl: string;
   isHighwayMasjid: boolean;
   isVerified: boolean;
@@ -88,121 +94,192 @@ interface OsmMasjidItem {
   announcements: [];
 }
 
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://lz4.overpass-api.de/api/interpreter',
+  'https://overpass.openstreetmap.ru/api/interpreter',
+];
+
 const osmCache = new Map<string, { expiresAt: number; items: OsmMasjidItem[] }>();
+const osmInflight = new Map<string, Promise<{ items: OsmMasjidItem[]; ok: boolean }>>();
+
+async function fetchOsmMasjidsDetailed(
+  lat: number,
+  lng: number,
+  radiusMeters: number
+): Promise<{ items: OsmMasjidItem[]; ok: boolean }> {
+  // Cap Overpass radius at 12km for snappy live queries (PostgreSQL covers up to 50km highway corridors)
+  const clampedRadius = Math.min(Math.max(Math.round(radiusMeters), 500), 12000);
+  // Use ~550m grid bucket + 600m radius cushion so no Masjid near the edge of the cell is ever clipped
+  const gridLat = Math.round(lat * 200) / 200;
+  const gridLng = Math.round(lng * 200) / 200;
+  const bucketRadius =
+    clampedRadius <= 2000
+      ? 2600
+      : clampedRadius <= 5000
+      ? 5600
+      : 10600;
+  const cacheKey = `${gridLat.toFixed(3)},${gridLng.toFixed(3)},${bucketRadius}`;
+
+  const cached = osmCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { items: cached.items, ok: true };
+  }
+
+  const inflight = osmInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const latStr = gridLat.toFixed(5);
+  const lngStr = gridLng.toFixed(5);
+  // Include all standard & Indian OSM mosque tagging patterns (no 250 cap so nearby 0.5km Masjids are never truncated!)
+  const nameFallbackClause =
+    bucketRadius <= 5600
+      ? `nwr["name"~"(^|[^a-z])(masjid|mosque|eidgah|idgah|musalla)($|[^a-z])",i][!"highway"][!"shop"][!"route"][!"public_transport"][!"railway"][!"natural"][!"waterway"][!"amenity"~"^(restaurant|cafe|fast_food|bank|atm|pharmacy|hospital|school|bus_station|parking|fuel)$"](around:${bucketRadius},${latStr},${lngStr});`
+      : '';
+  const query = `[out:json][timeout:15];(nwr["amenity"="place_of_worship"]["religion"~"^(muslim|islam)$",i](around:${bucketRadius},${latStr},${lngStr});nwr["building"="mosque"](around:${bucketRadius},${latStr},${lngStr});nwr["amenity"="mosque"](around:${bucketRadius},${latStr},${lngStr});nwr["amenity"="place_of_worship"]["name"~"masjid|mosque|jamia|jama|eidgah|idgah|musalla",i](around:${bucketRadius},${latStr},${lngStr});${nameFallbackClause});out center;`;
+
+  const requestPromise = (async (): Promise<{ items: OsmMasjidItem[]; ok: boolean }> => {
+    for (const endpoint of OVERPASS_ENDPOINTS) {
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': 'AinulConnectMasjidFinder/1.0 (+https://ainulconnect.app)',
+          },
+          body: `data=${encodeURIComponent(query)}`,
+          signal: AbortSignal.timeout(9000),
+        });
+
+        if (!response.ok) continue;
+        const data = (await response.json()) as {
+          elements?: Array<{
+            type?: 'node' | 'way' | 'relation';
+            id: number;
+            lat?: number;
+            lon?: number;
+            center?: { lat: number; lon: number };
+            tags?: Record<string, string>;
+          }>;
+        };
+
+        const seen = new Set<string>();
+        const items: OsmMasjidItem[] = [];
+        for (const el of data.elements ?? []) {
+          const mLat = typeof el.lat === 'number' ? el.lat : el.center?.lat;
+          const mLng = typeof el.lon === 'number' ? el.lon : el.center?.lon;
+          if (typeof mLat !== 'number' || typeof mLng !== 'number') continue;
+
+          const typePrefix = el.type || 'node';
+          const uid = `osm-${typePrefix}-${el.id}`;
+          if (seen.has(uid)) continue;
+          seen.add(uid);
+
+          const tags = el.tags ?? {};
+          const rawName =
+            tags['name'] ||
+            tags['name:en'] ||
+            tags['name:ur'] ||
+            tags['name:ar'] ||
+            tags['official_name'] ||
+            '';
+          const name = rawName.trim() || 'Local Masjid';
+          const area =
+            tags['addr:suburb'] ||
+            tags['addr:neighbourhood'] ||
+            tags['addr:street'] ||
+            '';
+          const city = tags['addr:city'] || tags['addr:town'] || tags['addr:village'] || '';
+          const pincode = tags['addr:postcode'] || '';
+          const addressParts = [
+            tags['addr:housenumber'],
+            tags['addr:street'],
+            tags['addr:suburb'] || tags['addr:neighbourhood'],
+            city,
+            pincode,
+          ]
+            .map((p) => (p ? p.trim() : ''))
+            .filter(Boolean);
+          const cleanAddress = (tags['addr:full'] || addressParts.join(', ')).trim();
+          const phone = tags['phone'] || tags['contact:phone'] || '';
+          const website = tags['website'] || tags['contact:website'] || '';
+          const openingHours = tags['opening_hours'] || '';
+          const denomination = tags['denomination'] || '';
+
+          items.push({
+            id: uid,
+            osmType: el.type,
+            osmId: el.id,
+            source: 'osm',
+            name,
+            area: area || 'Nearby Area',
+            city,
+            pincode,
+            address: cleanAddress,
+            landmark: tags['addr:street'] || 'Mapped via OpenStreetMap',
+            contactPhone: phone,
+            phone,
+            website,
+            openingHours,
+            denomination,
+            imageUrl: '',
+            isHighwayMasjid: false,
+            isVerified: false,
+            approvalStatus: 'approved',
+            facilities: [
+              ...(tags['wheelchair'] === 'yes' ? ['Wheelchair Access'] : []),
+              ...(tags['toilets'] === 'yes' ? ['Wudu & Washroom'] : []),
+            ],
+            timezone: 'Asia/Kolkata',
+            jumuahKhutbah: '',
+            jumuahJamaat: '',
+            ramadanSehri: '',
+            ramadanIftar: '',
+            lat: mLat,
+            lng: mLng,
+            roadName: tags['addr:street'] || area || '',
+            timings: {
+              Fajr: { azaan: null, jamaat: null, isVerified: false },
+              Zohar: { azaan: null, jamaat: null, isVerified: false },
+              Asr: { azaan: null, jamaat: null, isVerified: false },
+              Maghrib: { azaan: null, jamaat: null, isVerified: false },
+              Isha: { azaan: null, jamaat: null, isVerified: false },
+            },
+            announcements: [],
+          });
+        }
+
+        osmCache.set(cacheKey, {
+          expiresAt: Date.now() + 15 * 60 * 1000,
+          items,
+        });
+        return { items, ok: true };
+      } catch {
+        // Automatically fail over to the next public Overpass endpoint
+      }
+    }
+    return { items: [], ok: false };
+  })();
+
+  osmInflight.set(cacheKey, requestPromise);
+  try {
+    return await requestPromise;
+  } finally {
+    osmInflight.delete(cacheKey);
+  }
+}
 
 async function fetchOsmMasjids(
   lat: number,
   lng: number,
   radiusMeters: number
 ): Promise<OsmMasjidItem[]> {
-  // Cap Overpass radius at 12km for snappy live queries (PostgreSQL covers up to 50km highway corridors)
-  const clampedRadius = Math.min(Math.max(radiusMeters, 500), 12000);
-  const gridLat = Math.round(lat * 50) / 50;
-  const gridLng = Math.round(lng * 50) / 50;
-  const bucketRadius = clampedRadius <= 2500 ? 2500 : clampedRadius <= 5500 ? 5500 : 12000;
-  const cacheKey = `${gridLat},${gridLng},${bucketRadius}`;
-
-  const cached = osmCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.items;
-  }
-
-  const query = `[out:json][timeout:6];(node["amenity"="place_of_worship"]["religion"="muslim"](around:${bucketRadius},${lat.toFixed(
-    5
-  )},${lng.toFixed(5)});way["amenity"="place_of_worship"]["religion"="muslim"](around:${bucketRadius},${lat.toFixed(
-    5
-  )},${lng.toFixed(5)}););out center 120;`;
-
-  try {
-    const response = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': 'SmartMasjidFinder/1.0 (https://smartmasjidfinder.app)',
-      },
-      body: `data=${encodeURIComponent(query)}`,
-      signal: AbortSignal.timeout(4500),
-    });
-
-    if (!response.ok) return [];
-    const data = (await response.json()) as {
-      elements?: Array<{
-        id: number;
-        lat?: number;
-        lon?: number;
-        center?: { lat: number; lon: number };
-        tags?: Record<string, string>;
-      }>;
-    };
-
-    const items: OsmMasjidItem[] = [];
-    for (const el of data.elements ?? []) {
-      const mLat = el.lat ?? el.center?.lat;
-      const mLng = el.lon ?? el.center?.lon;
-      if (typeof mLat !== 'number' || typeof mLng !== 'number') continue;
-
-      const tags = el.tags ?? {};
-      const name = tags['name'] || tags['name:en'] || tags['name:ur'] || 'Local Masjid';
-      const area =
-        tags['addr:suburb'] ||
-        tags['addr:neighbourhood'] ||
-        tags['addr:street'] ||
-        'Nearby Area';
-      const city = tags['addr:city'] || '';
-      const pincode = tags['addr:postcode'] || '';
-      const addressParts = [
-        tags['addr:housenumber'],
-        tags['addr:street'],
-        tags['addr:suburb'],
-        tags['addr:city'],
-        tags['addr:postcode'],
-      ].filter(Boolean);
-
-      items.push({
-        id: `osm-${el.id}`,
-        source: 'osm',
-        name,
-        area,
-        city,
-        pincode,
-        address: addressParts.length > 0 ? addressParts.join(', ') : `${area}${city ? `, ${city}` : ''}`,
-        landmark: tags['addr:street'] || 'Mapped via OpenStreetMap',
-        contactPhone: tags['phone'] || tags['contact:phone'] || '',
-        imageUrl: '',
-        isHighwayMasjid: false,
-        isVerified: false,
-        approvalStatus: 'approved',
-        facilities: [
-          ...(tags['wheelchair'] === 'yes' ? ['Wheelchair Access'] : []),
-          ...(tags['toilets'] === 'yes' ? ['Wudu & Washroom'] : []),
-        ],
-        timezone: 'Asia/Kolkata',
-        jumuahKhutbah: '',
-        jumuahJamaat: '',
-        ramadanSehri: '',
-        ramadanIftar: '',
-        lat: mLat,
-        lng: mLng,
-        roadName: tags['addr:street'] || area,
-        timings: {
-          Fajr: { azaan: null, jamaat: null, isVerified: false },
-          Zohar: { azaan: null, jamaat: null, isVerified: false },
-          Asr: { azaan: null, jamaat: null, isVerified: false },
-          Maghrib: { azaan: null, jamaat: null, isVerified: false },
-          Isha: { azaan: null, jamaat: null, isVerified: false },
-        },
-        announcements: [],
-      });
-    }
-
-    osmCache.set(cacheKey, {
-      expiresAt: Date.now() + 15 * 60 * 1000,
-      items,
-    });
-    return items;
-  } catch {
-    return [];
-  }
+  const result = await fetchOsmMasjidsDetailed(lat, lng, radiusMeters);
+  return result.items;
 }
 
 async function startServer() {
@@ -216,6 +293,52 @@ async function startServer() {
   // =========================================================================
   // PUBLIC AREA-WIDE DISCOVERY & GEOCODING APIs
   // =========================================================================
+
+  app.get('/api/masjids/nearby-osm', async (req, res) => {
+    try {
+      const lat = Number(req.query['lat']);
+      const lng = Number(req.query['lng']);
+      const radiusKm = Number(req.query['radiusKm'] ?? 5);
+
+      if (!isValidCoord(lat, lng)) {
+        res.status(400).json({ ok: false, error: 'Valid lat and lng query parameters are required.' });
+        return;
+      }
+
+      const safeRadius = Number.isFinite(radiusKm) ? Math.min(Math.max(radiusKm, 0.5), 12) : 5;
+      const result = await fetchOsmMasjidsDetailed(lat, lng, safeRadius * 1000);
+
+      if (!result.ok) {
+        res.status(502).json({
+          ok: false,
+          masjids: [],
+          error: 'Unable to load nearby Masjids right now. Please try again.',
+        });
+        return;
+      }
+
+      const withinRadius = result.items.filter(
+        (m) => haversineKm(lat, lng, m.lat, m.lng) <= safeRadius
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        masjids: withinRadius,
+        meta: {
+          count: withinRadius.length,
+          radiusKm: safeRadius,
+        },
+      });
+    } catch (error) {
+      console.error('Nearby OSM API failed:', error);
+      res.status(502).json({
+        ok: false,
+        masjids: [],
+        error: 'Unable to load nearby Masjids right now. Please try again.',
+      });
+    }
+  });
 
   app.get('/api/masjids/discover', async (req, res) => {
     try {
@@ -231,9 +354,11 @@ async function startServer() {
 
       const safeRadius = Number.isFinite(radiusKm) ? Math.min(Math.max(radiusKm, 0.5), 50) : 5;
 
-      const [dbMasjids, osmMasjids] = await Promise.all([
+      const [dbMasjids, osmResult] = await Promise.all([
         getAllMasjidsWithDetails(false),
-        includeOsm ? fetchOsmMasjids(lat, lng, safeRadius * 1000) : Promise.resolve([]),
+        includeOsm
+          ? fetchOsmMasjidsDetailed(lat, lng, safeRadius * 1000)
+          : Promise.resolve({ items: [] as OsmMasjidItem[], ok: true }),
       ]);
 
       // Filter DB masjids within requested radius (no 3-5 cap: returns ALL masjids in the area!)
@@ -241,12 +366,22 @@ async function startServer() {
         (m) => haversineKm(lat, lng, m.lat, m.lng) <= safeRadius
       );
 
-      // Deduplicate OSM masjids within 95m of any verified DB masjid
-      const uniqueOsm = osmMasjids.filter((om) => {
+      // Deduplicate OSM masjids within 50m of any verified DB masjid (preserving DB address or enriching if missing)
+      const uniqueOsm = osmResult.items.filter((om) => {
         if (haversineKm(lat, lng, om.lat, om.lng) > safeRadius) return false;
-        return !dbWithinRadius.some((dm) => haversineKm(dm.lat, dm.lng, om.lat, om.lng) < 0.095);
+        const nearbyDb = dbWithinRadius.find(
+          (dm) => haversineKm(dm.lat, dm.lng, om.lat, om.lng) <= 0.05
+        );
+        if (nearbyDb) {
+          if (!nearbyDb.address && om.address) {
+            nearbyDb.address = om.address;
+          }
+          return false;
+        }
+        return true;
       });
 
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         masjids: [...dbWithinRadius, ...uniqueOsm],
         meta: {
@@ -254,6 +389,7 @@ async function startServer() {
           liveOsmCount: uniqueOsm.length,
           totalCount: dbWithinRadius.length + uniqueOsm.length,
           radiusKm: safeRadius,
+          osmStatus: osmResult.ok ? 'ok' : 'error',
         },
       });
     } catch (error) {
@@ -264,6 +400,7 @@ async function startServer() {
 
   app.get('/api/masjids/search', async (req, res) => {
     try {
+      res.setHeader('Cache-Control', 'no-store');
       const q = String(req.query['q'] ?? '').trim();
       const userLat = Number(req.query['lat']);
       const userLng = Number(req.query['lng']);
@@ -398,6 +535,33 @@ async function startServer() {
     } catch (error) {
       console.error('Search API failed:', error);
       res.status(500).json({ error: 'Failed to search masjids.' });
+    }
+  });
+
+  app.get('/api/masjids/:id', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const rawId = String(req.params['id'] ?? '').trim();
+      const numericMatch = rawId.match(/^(?:db-)?(\d+)$/);
+      const dbId = numericMatch ? Number(numericMatch[1]) : null;
+      const all = await getAllMasjidsWithDetails(false);
+      const found = dbId
+        ? all.find((m) => m.dbId === dbId)
+        : all.find((m) => m.slug === rawId || m.masjidCode?.toLowerCase() === rawId.toLowerCase());
+      if (!found) {
+        res.status(404).json({ error: 'Masjid not found.' });
+        return;
+      }
+      res.json({
+        masjid: found,
+        updatedToday: Boolean(found.updatedToday),
+        updatedTodayLabel: found.updatedTodayLabel || '',
+        timingsUpdatedAt: found.timingsUpdatedAt ?? null,
+        timingsUpdatedByRole: found.timingsUpdatedByRole || '',
+      });
+    } catch (error) {
+      console.error('Get masjid by id failed:', error);
+      res.status(500).json({ error: 'Failed to load Masjid timings.' });
     }
   });
 
@@ -994,44 +1158,128 @@ async function startServer() {
   ): Promise<{ lat: number; lng: number; label: string } | null> {
     const clean = query.trim();
     if (!clean) return null;
-    const preset = MAJOR_INDIAN_CITY_COORDS[clean.toLowerCase()];
+    const lower = clean.toLowerCase();
+    const preset = MAJOR_INDIAN_CITY_COORDS[lower];
     if (preset) return preset;
 
+    // 1. Photon (Komoot OpenStreetMap fuzzy geocoder — handles Indian towns & spelling variants like "Jadcharla" / "Jadcherla")
     try {
-      const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=1&addressdetails=1&q=${encodeURIComponent(
-        clean
-      )}`;
-      const nomRes = await fetch(nomUrl, {
-        headers: { 'User-Agent': 'SmartMasjidFinder/1.0' },
-        signal: AbortSignal.timeout(3500),
+      const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&limit=6`;
+      const photonRes = await fetch(photonUrl, {
+        headers: { 'User-Agent': 'AinulConnectMasjidFinder/1.0 (+https://ainulconnect.app)' },
+        signal: AbortSignal.timeout(5500),
       });
-      if (nomRes.ok) {
-        const arr = (await nomRes.json()) as Array<{
-          lat: string;
-          lon: string;
-          display_name: string;
-          address?: Record<string, string>;
-        }>;
-        if (arr[0]) {
-          const lat = Number(arr[0].lat);
-          const lng = Number(arr[0].lon);
-          if (isValidCoord(lat, lng)) {
-            const label =
-              arr[0].address?.['city'] ||
-              arr[0].address?.['town'] ||
-              arr[0].address?.['suburb'] ||
-              clean;
-            return { lat, lng, label };
-          }
+      if (photonRes.ok) {
+        const json = (await photonRes.json()) as {
+          features?: Array<{
+            geometry?: { coordinates?: [number, number] };
+            properties?: {
+              name?: string;
+              city?: string;
+              town?: string;
+              county?: string;
+              state?: string;
+              country?: string;
+              countrycode?: string;
+            };
+          }>;
+        };
+        const features = (json.features ?? []).filter(
+          (f) =>
+            Array.isArray(f.geometry?.coordinates) &&
+            isValidCoord(f.geometry!.coordinates![1], f.geometry!.coordinates![0])
+        );
+        // Prefer India result if available, otherwise take the best worldwide match
+        const best =
+          features.find((f) => f.properties?.countrycode?.toUpperCase() === 'IN') ?? features[0];
+        if (best && best.geometry?.coordinates) {
+          const [lng, lat] = best.geometry.coordinates;
+          const label =
+            best.properties?.name ||
+            best.properties?.city ||
+            best.properties?.town ||
+            clean;
+          return { lat, lng, label };
         }
       }
     } catch {
-      // Fallback below
+      // Fall through to Nominatim
     }
-    // Check partial match in major cities
-    const lower = clean.toLowerCase();
-    for (const [k, v] of Object.entries(MAJOR_INDIAN_CITY_COORDS)) {
-      if (lower.includes(k) || k.includes(lower)) return v;
+
+    // 2. Nominatim (India first, then worldwide)
+    for (const nomUrl of [
+      `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=3&addressdetails=1&q=${encodeURIComponent(
+        clean
+      )}`,
+      `https://nominatim.openstreetmap.org/search?format=json&limit=3&addressdetails=1&q=${encodeURIComponent(
+        clean
+      )}`,
+    ]) {
+      try {
+        const nomRes = await fetch(nomUrl, {
+          headers: { 'User-Agent': 'AinulConnectMasjidFinder/1.0 (+https://ainulconnect.app)' },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (nomRes.ok) {
+          const arr = (await nomRes.json()) as Array<{
+            lat: string;
+            lon: string;
+            display_name: string;
+            address?: Record<string, string>;
+          }>;
+          if (arr[0]) {
+            const lat = Number(arr[0].lat);
+            const lng = Number(arr[0].lon);
+            if (isValidCoord(lat, lng)) {
+              const label =
+                arr[0].address?.['city'] ||
+                arr[0].address?.['town'] ||
+                arr[0].address?.['village'] ||
+                arr[0].address?.['suburb'] ||
+                clean;
+              return { lat, lng, label };
+            }
+          }
+        }
+      } catch {
+        // Try next geocoder
+      }
+    }
+
+    // 3. Free Open-Meteo Geocoding fallback (handles small towns & phonetic Indian spellings)
+    try {
+      const omUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+        clean
+      )}&count=5&language=en&format=json`;
+      const omRes = await fetch(omUrl, { signal: AbortSignal.timeout(4500) });
+      if (omRes.ok) {
+        const omJson = (await omRes.json()) as {
+          results?: Array<{
+            name?: string;
+            latitude: number;
+            longitude: number;
+            country_code?: string;
+          }>;
+        };
+        const list = (omJson.results ?? []).filter((r) => isValidCoord(r.latitude, r.longitude));
+        const best = list.find((r) => r.country_code?.toUpperCase() === 'IN') ?? list[0];
+        if (best) {
+          return {
+            lat: best.latitude,
+            lng: best.longitude,
+            label: best.name || clean,
+          };
+        }
+      }
+    } catch {
+      // Fall through
+    }
+
+    // 4. Exact partial match in major cities (only for length >= 4)
+    if (lower.length >= 4) {
+      for (const [k, v] of Object.entries(MAJOR_INDIAN_CITY_COORDS)) {
+        if (lower.includes(k) || k.includes(lower)) return v;
+      }
     }
     return null;
   }
@@ -1129,8 +1377,8 @@ async function startServer() {
       }
       const polyTotalKm = Math.max(cumKm[cumKm.length - 1] || 1, 1);
 
-      // Sample up to 6 checkpoints along the polyline for live OSM masjid discovery
-      const sampleCount = Math.min(6, Math.max(3, Math.ceil(totalDistanceKm / 110)));
+      // Sample up to 6 checkpoints along the polyline (including destination area) for live OSM masjid discovery
+      const sampleCount = Math.min(5, Math.max(3, Math.ceil(totalDistanceKm / 90)));
       const checkpoints: Array<[number, number]> = [];
       for (let s = 0; s < sampleCount; s++) {
         const frac = (s + 0.5) / sampleCount;
@@ -1139,6 +1387,7 @@ async function startServer() {
         if (idx < 0) idx = polyline.length - 1;
         checkpoints.push(polyline[idx]);
       }
+      checkpoints.push([toPoint.lat, toPoint.lng]);
 
       // Gather DB masjids + live OSM checkpoints + verified highway corridor masjids
       const [dbMasjids, ...osmBatches] = await Promise.all([
@@ -1149,7 +1398,7 @@ async function startServer() {
       const candidatePool: Array<(typeof dbMasjids)[number] | OsmMasjidItem> = [
         ...dbMasjids,
         ...HIGHWAY_CORRIDOR_MASJIDS,
-        ...osmBatches.flat().slice(0, 60),
+        ...osmBatches.flat(),
       ];
 
       // Project every candidate onto the polyline and keep those within corridor

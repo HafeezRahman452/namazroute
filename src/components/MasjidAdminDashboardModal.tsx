@@ -11,8 +11,10 @@ import {
   ChevronRight,
   Clock,
   Crosshair,
+  Edit3,
   FileText,
   History,
+  KeyRound,
   LayoutDashboard,
   LocateFixed,
   MapPin,
@@ -23,17 +25,36 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserMinus,
+  UserPlus,
   Users,
   Wrench,
   X,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase';
 import {
+  MasjidAuditLogItem,
+  MasjidMemberRole,
   MasjidMemberSummary,
   MasjidRecord,
   PrayerName,
 } from '../types/masjid';
 import { formatTime12h, PRAYERS } from '../utils/time';
+
+function shiftHHMM(hhmm: string, deltaMinutes: number): string {
+  const m = hhmm.match(/^(\d{2}):(\d{2})$/);
+  if (!m) return hhmm;
+  const total = ((Number(m[1]) * 60 + Number(m[2]) + deltaMinutes) % 1440 + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function iqamahGapMinutes(azaan: string, jamaat: string): number | null {
+  const a = azaan.match(/^(\d{2}):(\d{2})$/);
+  const j = jamaat.match(/^(\d{2}):(\d{2})$/);
+  if (!a || !j) return null;
+  const diff = Number(j[1]) * 60 + Number(j[2]) - (Number(a[1]) * 60 + Number(a[2]));
+  return diff >= 0 && diff <= 180 ? diff : null;
+}
 
 interface MasjidDashboardData {
   masjid: MasjidRecord;
@@ -70,6 +91,16 @@ interface MasjidDashboardData {
     notes: string;
     reportedByEmail: string;
   }>;
+  pendingJoinRequests?: Array<{
+    id: number;
+    requestType: string;
+    applicantUserId: number;
+    applicantName: string;
+    applicantRole: string;
+    maskedMobile: string;
+    createdAt: string;
+  }>;
+  recentAudits?: MasjidAuditLogItem[];
 }
 
 type SectionId =
@@ -86,7 +117,8 @@ type SectionId =
   | 'janaza'
   | 'notices'
   | 'facilities'
-  | 'members_settings';
+  | 'members_settings'
+  | 'audit_logs';
 
 interface MasjidAdminDashboardModalProps {
   isOpen: boolean;
@@ -124,6 +156,7 @@ const SECTION_PATTERNS: Record<SectionId, string> = {
   notices: 'screen-pattern-mihrab',
   facilities: 'screen-pattern-compass',
   members_settings: 'screen-pattern-circles',
+  audit_logs: 'screen-pattern-waves',
 };
 
 const NAV_ITEMS: Array<{
@@ -133,19 +166,20 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'dashboard', label: 'Dashboard', permKey: null, icon: LayoutDashboard },
-  { id: 'profile', label: 'My Masjid', permKey: 'profile', icon: Building2 },
-  { id: 'location', label: 'Manage Location', permKey: 'location', icon: MapPin },
-  { id: 'prayer_timings', label: 'Prayer Timings', permKey: 'prayer_timings', icon: Clock },
+  { id: 'prayer_timings', label: 'Namaz & Iqamah', permKey: 'prayer_timings', icon: Clock },
+  { id: 'jumuah', label: "Jumu'ah Timings", permKey: 'jumuah', icon: Calendar },
+  { id: 'ramadan_iftar', label: 'Ramadan & Iftar', permKey: 'ramadan_iftar', icon: Calendar },
   { id: 'taraweeh', label: 'Taraweeh', permKey: 'taraweeh', icon: Moon },
   { id: 'eid_prayer', label: 'Eid Prayer', permKey: 'eid_prayer', icon: Sparkles },
+  { id: 'notices', label: 'Announcements', permKey: 'notices', icon: Megaphone },
+  { id: 'janaza', label: 'Janaza Info', permKey: 'janaza', icon: FileText },
   { id: 'events', label: 'Masjid Events', permKey: 'events', icon: CalendarDays },
   { id: 'madarsa', label: 'Daily Madarsa', permKey: 'madarsa', icon: BookOpen },
-  { id: 'ramadan_iftar', label: 'Ramadan & Iftar', permKey: 'ramadan_iftar', icon: Calendar },
-  { id: 'jumuah', label: "Jumu'ah Timings", permKey: 'jumuah', icon: Calendar },
-  { id: 'janaza', label: 'Janaza Info', permKey: 'janaza', icon: FileText },
-  { id: 'notices', label: 'Notices', permKey: 'notices', icon: Megaphone },
-  { id: 'facilities', label: 'Masjid Facilities', permKey: 'facilities', icon: Wrench },
-  { id: 'members_settings', label: 'Member Settings', permKey: 'members_settings', icon: Users },
+  { id: 'members_settings', label: 'Staff & PIN', permKey: 'members_settings', icon: Users },
+  { id: 'profile', label: 'Masjid Profile', permKey: 'profile', icon: Building2 },
+  { id: 'location', label: 'GPS Location', permKey: 'location', icon: MapPin },
+  { id: 'facilities', label: 'Facilities', permKey: 'facilities', icon: Wrench },
+  { id: 'audit_logs', label: 'Audit Logs', permKey: 'audit_logs', icon: History },
 ];
 
 export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps> = ({
@@ -160,10 +194,15 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
   const [section, setSection] = useState<SectionId>('dashboard');
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
-    type: 'eid' | 'event' | 'janaza' | 'notice';
+    type: 'eid' | 'event' | 'janaza' | 'notice' | 'staff';
     id: number;
     label: string;
   } | null>(null);
+
+  // Inline Edit IDs for Eid / Events / Notices
+  const [editingEidId, setEditingEidId] = useState<number | null>(null);
+  const [editingEventId, setEditingEventId] = useState<number | null>(null);
+  const [editingNoticeId, setEditingNoticeId] = useState<number | null>(null);
 
   // Profile Form State
   const [profName, setProfName] = useState('');
@@ -250,6 +289,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
   // Ramadan Form State
   const [ramSehri, setRamSehri] = useState('05:00');
   const [ramIftar, setRamIftar] = useState('18:25');
+  const [ramNotes, setRamNotes] = useState('');
 
   // Jumuah Form State
   const [jumKhutbah, setJumKhutbah] = useState('13:00');
@@ -272,6 +312,21 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
   // Facilities State
   const [facilitiesDraft, setFacilitiesDraft] = useState<string[]>([]);
+
+  // Staff Management & Change PIN State
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffMobile, setNewStaffMobile] = useState('');
+  const [newStaffPin, setNewStaffPin] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState<MasjidMemberRole>('imam');
+  const [staffRecoveryNotice, setStaffRecoveryNotice] = useState<string | null>(null);
+
+  const [currentPin, setCurrentPin] = useState('');
+  const [nextPin, setNextPin] = useState('');
+  const [confirmNextPin, setConfirmNextPin] = useState('');
+  const [pinRecoveryNotice, setPinRecoveryNotice] = useState<string | null>(null);
+
+  // Audit Log Filter State
+  const [auditFilter, setAuditFilter] = useState<'all' | 'timings' | 'staff' | 'content'>('all');
 
   const hydrateFromData = useCallback((d: MasjidDashboardData) => {
     const m = d.masjid;
@@ -333,6 +388,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
     setRamSehri(m.ramadanSehri || '05:00');
     setRamIftar(m.ramadanIftar || '18:25');
+    setRamNotes(m.ramadanNotes || '');
 
     setJumKhutbah(m.jumuahDetails?.khutbahTime || m.jumuahKhutbah || '13:00');
     setJumFirst(m.jumuahDetails?.firstJamaat || m.jumuahJamaat || '13:30');
@@ -415,6 +471,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
       event: `/api/masjid-admin/${masjidId}/events/${id}`,
       janaza: `/api/masjid-admin/${masjidId}/janaza/${id}`,
       notice: `/api/masjid-admin/${masjidId}/notices/${id}`,
+      staff: `/api/masjid-admin/${masjidId}/staff/${id}`,
     };
     setPendingDelete(null);
     await runSave(pathMap[type], 'DELETE');
@@ -497,6 +554,12 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       }`}
                     >
                       {data.masjid.isVerified ? 'Verified' : 'Pending Verification'}
+                    </span>
+                  )}
+                  {data?.masjid.updatedToday && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/25 border border-emerald-300/40 px-2.5 py-0.5 text-[11px] font-bold text-[#86EFAC]">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Updated Today
                     </span>
                   )}
                 </div>
@@ -802,13 +865,43 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                               </span>
                               {rep.notes ? ` · "${rep.notes}"` : ''}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setSection('prayer_timings')}
-                              className="rounded-xl bg-[#063B2C] px-3.5 py-1.5 font-bold text-white hover:bg-[#042C21] cursor-pointer"
-                            >
-                              Update in Timings
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSection('prayer_timings')}
+                                className="rounded-xl bg-[#063B2C] px-3 py-1.5 font-bold text-white hover:bg-[#042C21] cursor-pointer"
+                              >
+                                Update in Timings
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() =>
+                                  void runSave(
+                                    `/api/masjid-admin/${masjidId}/reports/${rep.id}/resolve`,
+                                    'POST',
+                                    { action: 'resolve' }
+                                  )
+                                }
+                                className="rounded-xl bg-[#86EFAC]/40 px-3 py-1.5 font-bold text-[#063B2C] hover:bg-[#86EFAC]/60 cursor-pointer"
+                              >
+                                Resolve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() =>
+                                  void runSave(
+                                    `/api/masjid-admin/${masjidId}/reports/${rep.id}/resolve`,
+                                    'POST',
+                                    { action: 'dismiss' }
+                                  )
+                                }
+                                className="rounded-xl border border-[#C8D3CD] px-2.5 py-1.5 font-bold text-[#55635C] hover:bg-gray-100 cursor-pointer"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1018,56 +1111,102 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       }}
                       className={`${cardCls} space-y-4`}
                     >
-                      <div>
-                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
-                          Update 5 Daily Prayer Timings
-                        </h3>
-                        <p className="text-xs text-[#55635C] dark:text-slate-400">
-                          Changes publish immediately to all users and are recorded in the timing audit trail.
-                        </p>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                            Update 5 Daily Namaz (Azan) &amp; Iqamah (Jamaat) Timings
+                          </h3>
+                          <p className="text-xs text-[#55635C] dark:text-slate-400">
+                            Changes publish immediately to Public User screens with &ldquo;Updated Today&rdquo; status and are recorded in Audit Logs.
+                          </p>
+                        </div>
+                        {data.masjid.updatedToday && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#86EFAC]/35 px-3 py-1 text-xs font-bold text-[#063B2C] dark:text-emerald-300">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Updated Today
+                          </span>
+                        )}
                       </div>
 
                       <div className="space-y-2.5">
-                        {PRAYERS.map((p) => (
-                          <div
-                            key={p}
-                            className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/75 dark:bg-[#132922] p-3.5 sm:grid-cols-3 sm:items-center"
-                          >
-                            <div className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
-                              {p === 'Asr' ? 'Asar' : p}
+                        {PRAYERS.map((p) => {
+                          const gap = iqamahGapMinutes(timingDraft[p].azaan, timingDraft[p].jamaat);
+                          return (
+                            <div
+                              key={p}
+                              className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/75 dark:bg-[#132922] p-3.5 sm:grid-cols-3 sm:items-center"
+                            >
+                              <div>
+                                <div className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                                  {p === 'Asr' ? 'Asar' : p}
+                                </div>
+                                {gap !== null && (
+                                  <span className="mt-0.5 inline-block rounded-full bg-white dark:bg-[#0C1F19] px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-[#55635C] dark:text-slate-300">
+                                    Iqamah +{gap}m after Azan
+                                  </span>
+                                )}
+                              </div>
+                              <label className="flex flex-col gap-1 text-xs font-semibold text-[#55635C] dark:text-slate-300">
+                                <span>Azan (Namaz) · {formatTime12h(timingDraft[p].azaan)}</span>
+                                <input
+                                  type="time"
+                                  required
+                                  value={timingDraft[p].azaan}
+                                  onChange={(e) =>
+                                    setTimingDraft((prev) => ({
+                                      ...prev,
+                                      [p]: { ...prev[p], azaan: e.target.value },
+                                    }))
+                                  }
+                                  className="h-11 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-3 font-mono-tabular text-sm font-semibold text-[#141A17] dark:text-white"
+                                />
+                              </label>
+                              <div className="flex flex-col gap-1 text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span>Iqamah (Jamaat) · {formatTime12h(timingDraft[p].jamaat)}</span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setTimingDraft((prev) => ({
+                                          ...prev,
+                                          [p]: { ...prev[p], jamaat: shiftHHMM(prev[p].jamaat, -5) },
+                                        }))
+                                      }
+                                      className="rounded-md border border-[#C8D3CD] bg-white dark:bg-[#0C1F19] px-1.5 py-0.5 text-[10px] font-bold text-[#141A17] dark:text-slate-200 hover:bg-[#ECE5D5] cursor-pointer"
+                                    >
+                                      -5m
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setTimingDraft((prev) => ({
+                                          ...prev,
+                                          [p]: { ...prev[p], jamaat: shiftHHMM(prev[p].jamaat, 5) },
+                                        }))
+                                      }
+                                      className="rounded-md border border-[#C8D3CD] bg-white dark:bg-[#0C1F19] px-1.5 py-0.5 text-[10px] font-bold text-[#141A17] dark:text-slate-200 hover:bg-[#ECE5D5] cursor-pointer"
+                                    >
+                                      +5m
+                                    </button>
+                                  </div>
+                                </div>
+                                <input
+                                  type="time"
+                                  required
+                                  value={timingDraft[p].jamaat}
+                                  onChange={(e) =>
+                                    setTimingDraft((prev) => ({
+                                      ...prev,
+                                      [p]: { ...prev[p], jamaat: e.target.value },
+                                    }))
+                                  }
+                                  className="h-11 rounded-xl border border-[#063B2C]/50 dark:border-emerald-700 bg-white dark:bg-[#0C1F19] px-3 font-mono-tabular text-sm font-bold text-[#063B2C] dark:text-[#F3C46B]"
+                                />
+                              </div>
                             </div>
-                            <label className="flex flex-col gap-1 text-xs font-semibold text-[#55635C] dark:text-slate-300">
-                              <span>Azaan Time ({formatTime12h(timingDraft[p].azaan)})</span>
-                              <input
-                                type="time"
-                                required
-                                value={timingDraft[p].azaan}
-                                onChange={(e) =>
-                                  setTimingDraft((prev) => ({
-                                    ...prev,
-                                    [p]: { ...prev[p], azaan: e.target.value },
-                                  }))
-                                }
-                                className="h-11 rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] px-3 font-mono-tabular text-sm font-semibold text-[#141A17] dark:text-white"
-                              />
-                            </label>
-                            <label className="flex flex-col gap-1 text-xs font-bold text-[#063B2C] dark:text-[#F3C46B]">
-                              <span>Jamaat Time ({formatTime12h(timingDraft[p].jamaat)})</span>
-                              <input
-                                type="time"
-                                required
-                                value={timingDraft[p].jamaat}
-                                onChange={(e) =>
-                                  setTimingDraft((prev) => ({
-                                    ...prev,
-                                    [p]: { ...prev[p], jamaat: e.target.value },
-                                  }))
-                                }
-                                className="h-11 rounded-xl border border-[#063B2C]/50 dark:border-emerald-700 bg-white dark:bg-[#0C1F19] px-3 font-mono-tabular text-sm font-bold text-[#063B2C] dark:text-[#F3C46B]"
-                              />
-                            </label>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
@@ -1348,7 +1487,10 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        const ok = await runSave(`/api/masjid-admin/${masjidId}/eid-venues`, 'POST', {
+                        const url = editingEidId
+                          ? `/api/masjid-admin/${masjidId}/eid-venues/${editingEidId}`
+                          : `/api/masjid-admin/${masjidId}/eid-venues`;
+                        const ok = await runSave(url, editingEidId ? 'PUT' : 'POST', {
                           eidType,
                           venueType: eidVenueType,
                           venueName: eidVenueName,
@@ -1361,14 +1503,26 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           instructions: eidInstructions,
                         });
                         if (ok) {
+                          setEditingEidId(null);
                           setEidInstructions('');
                         }
                       }}
                       className={`${cardCls} space-y-4`}
                     >
-                      <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
-                        Add Eid Prayer Venue
-                      </h3>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                          {editingEidId ? 'Edit Eid Prayer Venue' : 'Add Eid Prayer Venue'}
+                        </h3>
+                        {editingEidId && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingEidId(null)}
+                            className="text-xs font-bold text-[#55635C] hover:underline cursor-pointer"
+                          >
+                            Cancel Edit
+                          </button>
+                        )}
+                      </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <label className={labelCls}>Eid Type</label>
@@ -1460,7 +1614,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       </div>
                       <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
-                        <span>Add Eid Prayer Venue</span>
+                        <span>{editingEidId ? 'Save Venue Changes' : 'Add Eid Prayer Venue'}</span>
                       </button>
                     </form>
 
@@ -1485,16 +1639,36 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                             </p>
                             <p className="text-[#55635C] dark:text-slate-400">{v.venueAddress}</p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingDelete({ type: 'eid', id: v.id, label: v.venueName })
-                            }
-                            aria-label={`Delete ${v.venueName}`}
-                            className={dangerIconBtnCls}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingEidId(v.id);
+                                setEidType(v.eidType);
+                                setEidVenueType(v.venueType);
+                                setEidVenueName(v.venueName);
+                                setEidVenueAddress(v.venueAddress);
+                                setEidDate(v.eidDate);
+                                setEidTime(v.prayerTime);
+                                setEidContact(v.contactNumber || '');
+                                setEidInstructions(v.instructions || '');
+                              }}
+                              aria-label={`Edit ${v.venueName}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] text-[#063B2C] hover:bg-[#ECE5D5] cursor-pointer"
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({ type: 'eid', id: v.id, label: v.venueName })
+                              }
+                              aria-label={`Delete ${v.venueName}`}
+                              className={dangerIconBtnCls}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1507,7 +1681,10 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        const ok = await runSave(`/api/masjid-admin/${masjidId}/events`, 'POST', {
+                        const url = editingEventId
+                          ? `/api/masjid-admin/${masjidId}/events/${editingEventId}`
+                          : `/api/masjid-admin/${masjidId}/events`;
+                        const ok = await runSave(url, editingEventId ? 'PUT' : 'POST', {
                           title: evTitle,
                           eventDate: evDate,
                           startTime: evStart,
@@ -1516,6 +1693,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           additionalInfo: evExtra,
                         });
                         if (ok) {
+                          setEditingEventId(null);
                           setEvTitle('');
                           setEvDate('');
                           setEvDesc('');
@@ -1524,13 +1702,30 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       }}
                       className={`${cardCls} space-y-4`}
                     >
-                      <div>
-                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
-                          Publish Masjid Event (Text-Only)
-                        </h3>
-                        <p className="text-xs text-[#55635C] dark:text-slate-400">
-                          Events are strictly text-only and are automatically removed after the event date passes.
-                        </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                            {editingEventId ? 'Edit Masjid Event' : 'Publish Masjid Event (Text-Only)'}
+                          </h3>
+                          <p className="text-xs text-[#55635C] dark:text-slate-400">
+                            Events are strictly text-only and are automatically removed after the event date passes.
+                          </p>
+                        </div>
+                        {editingEventId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingEventId(null);
+                              setEvTitle('');
+                              setEvDate('');
+                              setEvDesc('');
+                              setEvExtra('');
+                            }}
+                            className="text-xs font-bold text-[#55635C] hover:underline cursor-pointer"
+                          >
+                            Cancel Edit
+                          </button>
+                        )}
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div className="sm:col-span-2">
@@ -1598,7 +1793,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
 
                       <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
-                        <span>Publish Text-Only Event</span>
+                        <span>{editingEventId ? 'Save Event Changes' : 'Publish Text-Only Event'}</span>
                       </button>
                     </form>
 
@@ -1623,17 +1818,35 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                               </p>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingDelete({ type: 'event', id: ev.id, label: ev.title })
-                            }
-                            aria-label={`Delete ${ev.title}`}
-                            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#FCE2E0] px-3 text-xs font-bold text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Delete</span>
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingEventId(ev.id);
+                                setEvTitle(ev.title);
+                                setEvDate(ev.eventDate);
+                                setEvStart(ev.startTime);
+                                setEvEnd(ev.endTime || '');
+                                setEvDesc(ev.description);
+                                setEvExtra(ev.additionalInfo || '');
+                              }}
+                              aria-label={`Edit ${ev.title}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] text-[#063B2C] hover:bg-[#ECE5D5] cursor-pointer"
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({ type: 'event', id: ev.id, label: ev.title })
+                              }
+                              aria-label={`Delete ${ev.title}`}
+                              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#FCE2E0] px-3 text-xs font-bold text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1806,6 +2019,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       void runSave(`/api/masjid-admin/${masjidId}/ramadan`, 'PUT', {
                         ramadanSehri: ramSehri,
                         ramadanIftar: ramIftar,
+                        ramadanNotes: ramNotes,
                       });
                     }}
                     className={`${cardCls} space-y-4`}
@@ -1815,7 +2029,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                         Masjid Ramadan Sehri &amp; Iftar Schedule
                       </h3>
                       <p className="text-xs text-[#55635C] dark:text-slate-400">
-                        Each user&apos;s personal Iftar countdown is automatically calculated from their GPS coordinates. Set your Masjid&apos;s Ramadan notice timings below.
+                        Each user&apos;s personal Iftar countdown is automatically calculated from their GPS coordinates. Set your Masjid&apos;s Ramadan notice timings and notes below.
                       </p>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1837,6 +2051,16 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                           value={ramIftar}
                           onChange={(e) => setRamIftar(e.target.value)}
                           className={`${inputCls} border-[#063B2C]/50 font-mono-tabular font-bold`}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className={labelCls}>Ramadan Announcements / Iftar Arrangement Notes</label>
+                        <textarea
+                          rows={2}
+                          placeholder="e.g. Daily community Iftar arranged in main courtyard; Itikaf registration open."
+                          value={ramNotes}
+                          onChange={(e) => setRamNotes(e.target.value)}
+                          className="mt-1 w-full rounded-xl border border-[#C8D3CD] dark:border-emerald-900/60 bg-[#F6F2E9]/55 dark:bg-[#132922] p-3 text-sm text-[#141A17] dark:text-white focus:border-[#063B2C] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -2038,13 +2262,17 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        const ok = await runSave(`/api/masjid-admin/${masjidId}/notices`, 'POST', {
+                        const url = editingNoticeId
+                          ? `/api/masjid-admin/${masjidId}/notices/${editingNoticeId}`
+                          : `/api/masjid-admin/${masjidId}/notices`;
+                        const ok = await runSave(url, editingNoticeId ? 'PUT' : 'POST', {
                           category: notCategory,
                           title: notTitle,
                           body: notBody,
                           expiryDate: notExpiry,
                         });
                         if (ok) {
+                          setEditingNoticeId(null);
                           setNotTitle('');
                           setNotBody('');
                           setNotExpiry('');
@@ -2052,13 +2280,29 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       }}
                       className={`${cardCls} space-y-4`}
                     >
-                      <div>
-                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
-                          Publish Masjid Notice (Text-Only)
-                        </h3>
-                        <p className="text-xs text-[#55635C] dark:text-slate-400">
-                          Optional expiry date auto-removes expired notices automatically.
-                        </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                            {editingNoticeId ? 'Edit Masjid Notice' : 'Publish Masjid Notice (Text-Only)'}
+                          </h3>
+                          <p className="text-xs text-[#55635C] dark:text-slate-400">
+                            Optional expiry date auto-removes expired notices automatically.
+                          </p>
+                        </div>
+                        {editingNoticeId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoticeId(null);
+                              setNotTitle('');
+                              setNotBody('');
+                              setNotExpiry('');
+                            }}
+                            className="text-xs font-bold text-[#55635C] hover:underline cursor-pointer"
+                          >
+                            Cancel Edit
+                          </button>
+                        )}
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
@@ -2105,7 +2349,7 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                       </div>
                       <button type="submit" disabled={saving} className={primaryBtnCls}>
                         <Plus className="h-4 w-4" />
-                        <span>Publish Text-Only Notice</span>
+                        <span>{editingNoticeId ? 'Save Notice Changes' : 'Publish Text-Only Notice'}</span>
                       </button>
                     </form>
 
@@ -2124,15 +2368,31 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                             </p>
                             <p className="mt-1 text-[#55635C] dark:text-slate-300">{n.body}</p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingDelete({ type: 'notice', id: n.id, label: n.title })
-                            }
-                            className={dangerIconBtnCls}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoticeId(n.id);
+                                setNotCategory(n.category);
+                                setNotTitle(n.title);
+                                setNotBody(n.body);
+                                setNotExpiry(n.expiryDate || '');
+                              }}
+                              aria-label={`Edit ${n.title}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F6F2E9] text-[#063B2C] hover:bg-[#ECE5D5] cursor-pointer"
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({ type: 'notice', id: n.id, label: n.title })
+                              }
+                              className={dangerIconBtnCls}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -2198,59 +2458,487 @@ export const MasjidAdminDashboardModal: React.FC<MasjidAdminDashboardModalProps>
                   </form>
                 )}
 
-                {/* 14. MEMBER & ACCOUNT SETTINGS (2-SLOT GOVERNANCE) */}
+                {/* 14. STAFF & PIN SETTINGS (STRICT 2-MEMBER LIMIT GOVERNANCE) */}
                 {section === 'members_settings' && (
-                  <div className={`${cardCls} space-y-4`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
-                          Authorised Masjid Members
-                        </h3>
-                        <p className="text-xs text-[#55635C] dark:text-slate-400">
-                          Maximum two authorised members can manage this Masjid. Contact Super Admin to remove or replace an authorised member.
-                        </p>
+                  <div className="space-y-5">
+                    <div className={`${cardCls} space-y-4`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                            Authorised Masjid Staff (2-Member Limit)
+                          </h3>
+                          <p className="text-xs text-[#55635C] dark:text-slate-400">
+                            Strictly up to two authorised members (Committee Member, Imam, or Muazzin) can manage this Masjid. All access is isolated to {data.masjid.masjidCode || `Masjid #${masjidId}`}.
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-full px-3 py-1 font-mono-tabular text-xs font-bold ${
+                            data.slotsUsed >= data.slotsMax
+                              ? 'bg-[#FCE2E0] text-[#B91C1C]'
+                              : 'bg-[#063B2C] text-white'
+                          }`}
+                        >
+                          {data.slotsUsed}/{data.slotsMax} Slots Used
+                        </span>
                       </div>
-                      <span className="rounded-full bg-[#063B2C] px-3 py-1 font-mono-tabular text-xs font-bold text-white">
-                        {data.slotsUsed}/{data.slotsMax} Slots
-                      </span>
-                    </div>
 
-                    <div className="space-y-2.5">
-                      {data.members.filter((m) => m.status === 'active').length === 0 ? (
-                        <p className="text-xs text-[#55635C] dark:text-slate-400">
-                          No active members assigned yet.
-                        </p>
-                      ) : (
-                        data.members
-                          .filter((m) => m.status === 'active')
-                          .map((m, idx) => (
-                            <div
-                              key={m.id}
-                              className="flex items-center justify-between rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] p-4"
+                      <div className="space-y-2.5">
+                        {data.members.filter((m) => m.status === 'active').length === 0 ? (
+                          <p className="text-xs text-[#55635C] dark:text-slate-400">
+                            No active members assigned yet.
+                          </p>
+                        ) : (
+                          data.members
+                            .filter((m) => m.status === 'active')
+                            .map((m, idx) => {
+                              const canManageStaff =
+                                data.loggedInRole === 'committee_member' ||
+                                data.loggedInRole === 'super_admin';
+                              return (
+                                <div
+                                  key={m.id}
+                                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9] dark:bg-[#132922] p-4"
+                                >
+                                  <div>
+                                    <p className="text-sm font-bold text-[#141A17] dark:text-white">
+                                      Slot {idx + 1}: {m.displayName || roleLabel(m.memberRole)}
+                                    </p>
+                                    <p className="mt-0.5 text-xs text-[#55635C] dark:text-slate-300">
+                                      {roleLabel(m.memberRole)} &bull;{' '}
+                                      <span className="font-mono-tabular">{m.maskedMobile}</span>
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="rounded-full bg-[#86EFAC] px-3 py-1 text-xs font-bold text-[#063B2C]">
+                                      Active
+                                    </span>
+                                    {canManageStaff && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPendingDelete({
+                                            type: 'staff',
+                                            id: m.id,
+                                            label: `${m.displayName || roleLabel(m.memberRole)} (${m.maskedMobile})`,
+                                          })
+                                        }
+                                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#FCE2E0] px-2.5 text-xs font-bold text-[#B91C1C] hover:bg-[#F9CECA] cursor-pointer"
+                                      >
+                                        <UserMinus className="h-3.5 w-3.5" />
+                                        <span>Remove</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })
+                        )}
+                      </div>
+
+                      {/* Pending Join Requests for THIS Masjid (Committee Member / Super Admin) */}
+                      {(data.loggedInRole === 'committee_member' ||
+                        data.loggedInRole === 'super_admin') &&
+                        (data.pendingJoinRequests?.length ?? 0) > 0 && (
+                          <div className="rounded-2xl border border-[#E6DEC8] bg-[#FEF6EB] dark:bg-[#1A241E] p-4 space-y-2.5">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-[#9A6B16] dark:text-[#F3C46B]">
+                              Pending Join Requests ({data.pendingJoinRequests!.length})
+                            </h4>
+                            {data.pendingJoinRequests!.map((reqItem) => (
+                              <div
+                                key={reqItem.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE4DF] bg-white dark:bg-[#0C1F19] p-3 text-xs"
+                              >
+                                <div>
+                                  <p className="font-bold text-[#141A17] dark:text-white">
+                                    {reqItem.applicantName} ({roleLabel(reqItem.applicantRole)})
+                                  </p>
+                                  <p className="font-mono-tabular text-[#55635C] dark:text-slate-400">
+                                    {reqItem.maskedMobile}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={saving || data.slotsUsed >= data.slotsMax}
+                                    onClick={() =>
+                                      void runSave(
+                                        `/api/masjid-admin/${masjidId}/join-requests/${reqItem.id}/review`,
+                                        'POST',
+                                        { action: 'approve' }
+                                      )
+                                    }
+                                    className="rounded-xl bg-[#063B2C] px-3 py-1.5 font-bold text-white hover:bg-[#042C21] disabled:opacity-40 cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() =>
+                                      void runSave(
+                                        `/api/masjid-admin/${masjidId}/join-requests/${reqItem.id}/review`,
+                                        'POST',
+                                        { action: 'reject' }
+                                      )
+                                    }
+                                    className="rounded-xl bg-[#FCE2E0] px-3 py-1.5 font-bold text-[#B91C1C] cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                      {/* Add 2nd Authorised Member (Committee Member / Super Admin) */}
+                      {(data.loggedInRole === 'committee_member' ||
+                        data.loggedInRole === 'super_admin') && (
+                        <div className="rounded-2xl border border-[#DCE4DF] dark:border-emerald-900/50 bg-[#F6F2E9]/50 dark:bg-[#081712]/70 p-4 space-y-3">
+                          <div className="flex items-center gap-2">
+                            <UserPlus className="h-4 w-4 text-[#063B2C] dark:text-[#F3C46B]" />
+                            <h4 className="text-sm font-bold text-[#141A17] dark:text-white">
+                              Add 2nd Authorised Staff Member
+                            </h4>
+                          </div>
+                          {data.slotsUsed >= data.slotsMax ? (
+                            <p className="text-xs font-semibold text-[#B91C1C] dark:text-rose-300">
+                              2/2 Member Limit Reached. Remove an existing member above before adding a replacement.
+                            </p>
+                          ) : (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                setStaffRecoveryNotice(null);
+                                setSaving(true);
+                                setBanner(null);
+                                try {
+                                  const res = await authFetch(`/api/masjid-admin/${masjidId}/staff`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                      displayName: newStaffName,
+                                      mobileNumber: newStaffMobile,
+                                      pin: newStaffPin,
+                                      memberRole: newStaffRole,
+                                    }),
+                                  });
+                                  const json = (await res.json().catch(() => ({}))) as {
+                                    message?: string;
+                                    error?: string;
+                                    recoveryCode?: string;
+                                  };
+                                  if (!res.ok) {
+                                    setBanner({
+                                      type: 'error',
+                                      text: json.error || 'Could not add staff member.',
+                                    });
+                                    return;
+                                  }
+                                  setBanner({
+                                    type: 'success',
+                                    text: json.message || 'Authorised staff member added!',
+                                  });
+                                  if (json.recoveryCode) {
+                                    setStaffRecoveryNotice(
+                                      `New staff 6-digit PIN Recovery Code: ${json.recoveryCode} — please share securely with the staff member.`
+                                    );
+                                  }
+                                  setNewStaffName('');
+                                  setNewStaffMobile('');
+                                  setNewStaffPin('');
+                                  onDataChanged();
+                                  await loadDashboard();
+                                } finally {
+                                  setSaving(false);
+                                }
+                              }}
+                              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
                             >
                               <div>
-                                <p className="text-sm font-bold text-[#141A17] dark:text-white">
-                                  Member Slot {idx + 1}: {roleLabel(m.memberRole)}
-                                </p>
-                                <p className="mt-0.5 font-mono-tabular text-xs text-[#55635C] dark:text-slate-300">
-                                  Mobile: {m.maskedMobile}
-                                </p>
+                                <label className={labelCls}>Full Name *</label>
+                                <input
+                                  required
+                                  placeholder="e.g., Maulana Bilal"
+                                  value={newStaffName}
+                                  onChange={(e) => setNewStaffName(e.target.value)}
+                                  className={inputCls}
+                                />
                               </div>
-                              <span className="rounded-full bg-[#86EFAC] px-3 py-1 text-xs font-bold text-[#063B2C]">
-                                Active
-                              </span>
+                              <div>
+                                <label className={labelCls}>Role *</label>
+                                <select
+                                  value={newStaffRole}
+                                  onChange={(e) => setNewStaffRole(e.target.value as MasjidMemberRole)}
+                                  className={inputCls}
+                                >
+                                  <option value="imam">Imam</option>
+                                  <option value="muazzin">Muazzin</option>
+                                  <option value="committee_member">Committee Member</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className={labelCls}>10-Digit Mobile Number *</label>
+                                <input
+                                  required
+                                  type="tel"
+                                  inputMode="numeric"
+                                  placeholder="9876543210"
+                                  value={newStaffMobile}
+                                  onChange={(e) => setNewStaffMobile(e.target.value)}
+                                  className={`${inputCls} font-mono-tabular`}
+                                />
+                              </div>
+                              <div>
+                                <label className={labelCls}>Initial 4-Digit PIN (if new account)</label>
+                                <input
+                                  type="password"
+                                  inputMode="numeric"
+                                  maxLength={4}
+                                  placeholder="••••"
+                                  value={newStaffPin}
+                                  onChange={(e) =>
+                                    setNewStaffPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                                  }
+                                  className={`${inputCls} font-mono-tabular tracking-widest`}
+                                />
+                              </div>
+                              <div className="sm:col-span-2">
+                                <button type="submit" disabled={saving} className={primaryBtnCls}>
+                                  <UserPlus className="h-4 w-4" />
+                                  <span>{saving ? 'Adding...' : 'Add Authorised Member'}</span>
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                          {staffRecoveryNotice && (
+                            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-950">
+                              {staffRecoveryNotice}
                             </div>
-                          ))
+                          )}
+                        </div>
                       )}
+
+                      <div className="rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] p-4 text-xs text-[#55635C] dark:text-slate-300">
+                        <p className="font-bold text-[#141A17] dark:text-white">
+                          Your Permitted Modules:
+                        </p>
+                        <p className="mt-1 capitalize">
+                          {data.allowedPermissions.map((p) => p.replace('_', ' ')).join(' · ')}
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="rounded-2xl border border-[#E6DEC8] dark:border-emerald-900/50 bg-[#F6F2E9]/70 dark:bg-[#132922] p-4 text-xs text-[#55635C] dark:text-slate-300">
-                      <p className="font-bold text-[#141A17] dark:text-white">
-                        Your Permitted Modules:
-                      </p>
-                      <p className="mt-1 capitalize">
-                        {data.allowedPermissions.map((p) => p.replace('_', ' ')).join(' · ')}
-                      </p>
+                    {/* Change Own 4-Digit PIN */}
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setPinRecoveryNotice(null);
+                        if (nextPin !== confirmNextPin) {
+                          setBanner({ type: 'error', text: 'New 4-digit PIN and Confirm PIN do not match.' });
+                          return;
+                        }
+                        setSaving(true);
+                        setBanner(null);
+                        try {
+                          const res = await authFetch(`/api/masjid-admin/${masjidId}/change-pin`, {
+                            method: 'PUT',
+                            body: JSON.stringify({ currentPin, newPin: nextPin }),
+                          });
+                          const json = (await res.json().catch(() => ({}))) as {
+                            message?: string;
+                            error?: string;
+                            newRecoveryCode?: string;
+                          };
+                          if (!res.ok) {
+                            setBanner({ type: 'error', text: json.error || 'Could not update PIN.' });
+                            return;
+                          }
+                          setBanner({ type: 'success', text: json.message || 'PIN updated securely!' });
+                          if (json.newRecoveryCode) {
+                            setPinRecoveryNotice(
+                              `Save your new 6-digit Recovery Code: ${json.newRecoveryCode}`
+                            );
+                          }
+                          setCurrentPin('');
+                          setNextPin('');
+                          setConfirmNextPin('');
+                          await loadDashboard();
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                      className={`${cardCls} space-y-4`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="h-4.5 w-4.5 text-[#063B2C] dark:text-[#F3C46B]" />
+                        <h3 className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
+                          Change My 4-Digit Staff PIN
+                        </h3>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label className={labelCls}>Current 4-Digit PIN</label>
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={4}
+                            placeholder="••••"
+                            value={currentPin}
+                            onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                            className={`${inputCls} font-mono-tabular tracking-widest`}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>New 4-Digit PIN *</label>
+                          <input
+                            required
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={4}
+                            placeholder="••••"
+                            value={nextPin}
+                            onChange={(e) => setNextPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                            className={`${inputCls} font-mono-tabular tracking-widest`}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Confirm New PIN *</label>
+                          <input
+                            required
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={4}
+                            placeholder="••••"
+                            value={confirmNextPin}
+                            onChange={(e) =>
+                              setConfirmNextPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                            }
+                            className={`${inputCls} font-mono-tabular tracking-widest`}
+                          />
+                        </div>
+                      </div>
+                      {pinRecoveryNotice && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-950">
+                          {pinRecoveryNotice}
+                        </div>
+                      )}
+                      <button type="submit" disabled={saving} className={primaryBtnCls}>
+                        <KeyRound className="h-4 w-4" />
+                        <span>Update 4-Digit PIN</span>
+                      </button>
+                    </form>
+                  </div>
+                )}
+
+                {/* 15. MASJID AUDIT LOGS (STRICTLY MASJID_ID ISOLATED) */}
+                {section === 'audit_logs' && (
+                  <div className="space-y-5">
+                    <div className={`${cardCls} space-y-4`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="font-display-serif text-lg font-bold text-[#141A17] dark:text-white">
+                            Masjid Activity &amp; Audit Logs
+                          </h3>
+                          <p className="text-xs text-[#55635C] dark:text-slate-400">
+                            Immutable change trail strictly isolated to {data.masjid.name} ({data.masjid.masjidCode || `#${masjidId}`}).
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'all', label: 'All' },
+                              { id: 'timings', label: 'Timings' },
+                              { id: 'staff', label: 'Staff & PIN' },
+                              { id: 'content', label: 'Content' },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setAuditFilter(tab.id)}
+                              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                auditFilter === tab.id
+                                  ? 'bg-[#063B2C] text-white'
+                                  : 'bg-[#F6F2E9] dark:bg-[#132922] text-[#141A17] dark:text-slate-200'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {(() => {
+                        const logs = (data.recentAudits ?? []).filter((log) => {
+                          if (auditFilter === 'all') return true;
+                          const act = log.action.toLowerCase();
+                          if (auditFilter === 'timings') {
+                            return (
+                              act.includes('timing') ||
+                              act.includes('jumuah') ||
+                              act.includes('ramadan') ||
+                              act.includes('taraweeh') ||
+                              act.includes('report')
+                            );
+                          }
+                          if (auditFilter === 'staff') {
+                            return (
+                              act.includes('member') ||
+                              act.includes('staff') ||
+                              act.includes('join') ||
+                              act.includes('pin') ||
+                              act.includes('login')
+                            );
+                          }
+                          return (
+                            act.includes('eid') ||
+                            act.includes('event') ||
+                            act.includes('notice') ||
+                            act.includes('janaza') ||
+                            act.includes('madarsa') ||
+                            act.includes('profile') ||
+                            act.includes('location') ||
+                            act.includes('facilit')
+                          );
+                        });
+
+                        if (logs.length === 0) {
+                          return (
+                            <p className="py-6 text-center text-xs text-[#55635C] dark:text-slate-400">
+                              No audit log entries recorded for this filter yet.
+                            </p>
+                          );
+                        }
+
+                        return (
+                          <div className="divide-y divide-[#E6DEC8]/70 dark:divide-emerald-900/40">
+                            {logs.map((log) => (
+                              <div
+                                key={log.id}
+                                className="flex flex-wrap items-start justify-between gap-2 py-3 text-xs"
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="rounded-lg bg-[#063B2C]/10 dark:bg-emerald-900/50 px-2 py-0.5 font-bold text-[#063B2C] dark:text-emerald-300 capitalize">
+                                      {log.action.replace(/_/g, ' ')}
+                                    </span>
+                                    <span className="font-semibold text-[#141A17] dark:text-white capitalize">
+                                      {roleLabel(log.actorRole)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-[#55635C] dark:text-slate-400">
+                                    Module: <span className="capitalize">{log.entityType.replace(/_/g, ' ')}</span>
+                                    {log.entityId ? ` · Ref #${log.entityId}` : ''}
+                                  </p>
+                                </div>
+                                <span className="font-mono-tabular text-[11px] text-[#55635C] dark:text-slate-400">
+                                  {new Date(log.createdAt).toLocaleString()}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}

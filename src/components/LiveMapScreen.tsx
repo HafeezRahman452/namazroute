@@ -3,14 +3,12 @@ import L from 'leaflet';
 import {
   ArrowRight,
   Building2,
-  Clock,
   Crosshair,
   List,
   LocateFixed,
   Map as MapIcon,
   MapPin,
   Navigation,
-  Phone,
   Route,
   Search,
   X,
@@ -30,19 +28,27 @@ import {
   getCalculatedIndiaTimetable,
   selectBestMasjidPrayer,
 } from '../utils/prayerEngine';
-import { calculateLocationSolarTimes } from '../utils/solarIftar';
 import {
-  estimateDriveMinutes,
   estimateWalkMinutes,
   formatTime12h,
   minutesToTime24,
   timeToMinutes,
 } from '../utils/time';
+import {
+  buildGoogleMapsDirectionsUrl,
+  fetchNearbyOsmMasjids,
+  mergeNearbyMasjids,
+  NearbyMasjidItem,
+  NearbyRadiusKm,
+  RawOsmMasjid,
+} from '../utils/nearbyMasjidFinder';
 import { DrivingSimulatorBar } from './DrivingSimulatorBar';
+import { NearbyMasjidListPanel } from './NearbyMasjidListPanel';
 
 interface LiveMapScreenProps {
   userLocation: UserLocationState;
   masjids: EnrichedMasjid[];
+  allDbMasjids?: EnrichedMasjid[];
   activePrayer: PrayerName;
   currentTime: string;
   mode: AppMode;
@@ -59,6 +65,8 @@ interface LiveMapScreenProps {
   onResetRoute: () => void;
   onSeekRoute: (progress: number) => void;
   onRequestRealGps: () => void;
+  onOpenLocationPicker?: () => void;
+  gpsUnavailable?: boolean;
   gpsStatusMessage: string | null;
   nextHighwayMasjid: EnrichedMasjid | null;
   onOpenDetails: (masjid: EnrichedMasjid) => void;
@@ -112,9 +120,89 @@ const HIGHWAY_RADIUS_FILTERS = [
 
 const QUICK_DESTINATIONS = ['Bengaluru', 'Vijayawada', 'Mumbai', 'Pune', 'Chennai'];
 
+function buildNearbyMasjidPopupHtml(item: NearbyMasjidItem): string {
+  const safeName = escapeHtml(item.name || 'Local Masjid');
+  const safeDist = escapeHtml(item.distanceLabel);
+  const safeAddress = item.address ? escapeHtml(item.address) : '';
+  const directionsUrl = escapeHtml(buildGoogleMapsDirectionsUrl(item.lat, item.lng));
+
+  let timingsHtml = '';
+  if (item.hasActualTimings && item.actualTimings) {
+    const slots: Array<{ label: string; value?: string }> = [
+      { label: 'Fajr', value: item.actualTimings.Fajr },
+      { label: 'Dhuhr', value: item.actualTimings.Dhuhr },
+      { label: 'Asr', value: item.actualTimings.Asr },
+      { label: 'Maghrib', value: item.actualTimings.Maghrib },
+      { label: 'Isha', value: item.actualTimings.Isha },
+    ].filter((s) => Boolean(s.value));
+
+    if (slots.length > 0) {
+      const cells = slots
+        .map(
+          (s) => `
+            <div style="background:#F6F2E9;border:1px solid #DCE4DF;border-radius:8px;padding:4px 3px;text-align:center;">
+              <div style="font-size:9px;font-weight:700;color:#55635C;">${escapeHtml(s.label)}</div>
+              <div style="font-size:10px;font-weight:800;color:#063B2C;font-family:'JetBrains Mono',monospace;">${escapeHtml(
+                formatTime12h(s.value!)
+              )}</div>
+            </div>
+          `
+        )
+        .join('');
+
+      timingsHtml = `
+        <div style="margin-top:10px;">
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#063B2C;margin-bottom:5px;">
+            Prayer Timings
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(${Math.min(
+            slots.length,
+            5
+          )},minmax(0,1fr));gap:4px;">
+            ${cells}
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  return `
+    <div style="padding:12px 13px;font-family:'Plus Jakarta Sans',sans-serif;" dir="ltr">
+      <div style="display:flex;align-items:flex-start;gap:8px;padding-right:18px;">
+        <span style="font-size:18px;line-height:1.1;flex-shrink:0;">🕌</span>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13.5px;font-weight:800;line-height:1.25;color:#141A17;word-break:break-word;">
+            ${safeName}
+          </div>
+          <div style="margin-top:3px;font-size:11px;font-weight:700;color:#063B2C;">
+            ${safeDist} away
+          </div>
+        </div>
+      </div>
+      ${
+        safeAddress
+          ? `<div style="margin-top:7px;font-size:11px;line-height:1.35;color:#55635C;">${safeAddress}</div>`
+          : ''
+      }
+      ${timingsHtml}
+      <div style="margin-top:11px;">
+        <a
+          href="${directionsUrl}"
+          target="_blank"
+          rel="noopener noreferrer"
+          style="display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:8px 10px;border-radius:10px;background:#063B2C;color:#ffffff;font-size:12px;font-weight:700;text-decoration:none;box-sizing:border-box;"
+        >
+          <span>Get Directions</span>
+        </a>
+      </div>
+    </div>
+  `;
+}
+
 export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
   userLocation,
   masjids,
+  allDbMasjids,
   activePrayer,
   currentTime,
   mode,
@@ -131,15 +219,21 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
   onResetRoute,
   onSeekRoute,
   onRequestRealGps,
+  onOpenLocationPicker,
+  gpsUnavailable = false,
   gpsStatusMessage,
   nextHighwayMasjid,
   onOpenDetails,
 }) => {
+  const mapWrapperRef = useRef<HTMLDivElement | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
   const radiusCircleRef = useRef<L.Circle | null>(null);
   const masjidLayerRef = useRef<L.LayerGroup | null>(null);
+  const markersByIdRef = useRef<Map<string, L.Marker>>(new Map());
+  const pendingOpenPopupIdRef = useRef<string | null>(null);
+  const lastOsmQueryRef = useRef<{ lat: number; lng: number; radiusKm: NearbyRadiusKm } | null>(null);
   const selectedRouteLineRef = useRef<L.Polyline | null>(null);
   const corridorLineRef = useRef<L.Polyline | null>(null);
   const corridorEndMarkersRef = useRef<L.LayerGroup | null>(null);
@@ -147,8 +241,18 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
   const [viewType, setViewType] = useState<'map' | 'list'>('map');
   const [followUser, setFollowUser] = useState(true);
   const [pinnedMasjidId, setPinnedMasjidId] = useState<string | null>(null);
+  const [selectedNearbyId, setSelectedNearbyId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [showSimulator, setShowSimulator] = useState(false);
+
+  // Dedicated Nearby Masjid Finder state (Overpass API + 2 / 5 / 10 KM search radius)
+  const [finderRadiusKm, setFinderRadiusKm] = useState<NearbyRadiusKm>(() =>
+    radiusKm === 2 || radiusKm === 5 || radiusKm === 10 ? radiusKm : 5
+  );
+  const [osmMasjids, setOsmMasjids] = useState<RawOsmMasjid[]>([]);
+  const [osmLoading, setOsmLoading] = useState<boolean>(false);
+  const [osmError, setOsmError] = useState<string | null>(null);
+  const [osmRetryTick, setOsmRetryTick] = useState<number>(0);
 
   // My Route state (Highway mode -> My Route, e.g. Hyderabad to Bengaluru)
   const [myRouteOpen, setMyRouteOpen] = useState(false);
@@ -167,6 +271,57 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
     durationMin: number;
   } | null>(null);
 
+  // Sync finderRadiusKm when user clicks 2 km / 5 km / 10 km in existing mode filter pills
+  useEffect(() => {
+    if (radiusKm === 2 || radiusKm === 5 || radiusKm === 10) {
+      setFinderRadiusKm(radiusKm);
+    }
+  }, [radiusKm]);
+
+  // Fetch ALL nearby Masjids from Overpass API ONLY when selected location or search radius changes (never on zoom/pan/drag)
+  useEffect(() => {
+    const prev = lastOsmQueryRef.current;
+    const isRetry = osmRetryTick > 0;
+    if (
+      !isRetry &&
+      prev &&
+      prev.radiusKm === finderRadiusKm &&
+      haversineDistanceKm(prev.lat, prev.lng, userLocation.lat, userLocation.lng) < 0.08
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    setOsmLoading(true);
+    setOsmError(null);
+    lastOsmQueryRef.current = {
+      lat: userLocation.lat,
+      lng: userLocation.lng,
+      radiusKm: finderRadiusKm,
+    };
+
+    void fetchNearbyOsmMasjids(userLocation.lat, userLocation.lng, finderRadiusKm, {
+      forceRefresh: isRetry,
+    }).then((res) => {
+      if (cancelled) return;
+      setOsmLoading(false);
+      if (!res.ok) {
+        setOsmError('Unable to load nearby Masjids right now. Please try again.');
+        return;
+      }
+      setOsmMasjids(res.items);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userLocation.lat, userLocation.lng, finderRadiusKm, osmRetryTick]);
+
+  const handleChangeFinderRadius = (nextRadius: NearbyRadiusKm) => {
+    setFinderRadiusKm(nextRadius);
+    onChangeRadius(nextRadius);
+  };
+
   const formatPrayerLabel = (p: PrayerName) => (p === 'Asr' ? 'Asar' : p);
 
   // Enrich My Route corridor masjids dynamically with exact prayer time at arrival & current time
@@ -177,7 +332,6 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
     return activeCorridor.rawMasjids.map((m) => {
       const arrivalTime24 = minutesToTime24(nowMin + m.routeEtaMin);
       const localTimetable = getCalculatedIndiaTimetable(m.lat, m.lng);
-      const localSolar = calculateLocationSolarTimes(m.lat, m.lng, new Date());
       // Compute prayer active at the traveler's arrival time at this highway Masjid
       const arrivalPrayerInfo = detectCurrentActivePrayer(arrivalTime24, localTimetable);
       const { prayer: displayPrayer } = selectBestMasjidPrayer(
@@ -191,26 +345,9 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
         jamaat: null,
         isVerified: false,
       };
-      const solarFallbackStart =
-        displayPrayer === 'Fajr'
-          ? localSolar.fajr
-          : displayPrayer === 'Zohar'
-          ? localSolar.zohar
-          : displayPrayer === 'Asr'
-          ? localSolar.asr
-          : displayPrayer === 'Maghrib'
-          ? localSolar.maghrib
-          : localSolar.isha;
-      const isEstimatedTiming = !rawSlot.jamaat;
-      const selectedTiming = isEstimatedTiming
-        ? {
-            azaan: rawSlot.azaan ?? solarFallbackStart,
-            jamaat: minutesToTime24(
-              timeToMinutes(solarFallbackStart) + (displayPrayer === 'Maghrib' ? 5 : 15)
-            ),
-            isVerified: false,
-          }
-        : rawSlot;
+      // Never fabricate approximate timings: show only actual Masjid timings if available
+      const isEstimatedTiming = !rawSlot.jamaat && !rawSlot.azaan;
+      const selectedTiming = rawSlot;
 
       const jamaatStatus = evaluateMosqueJamaatStatus(
         arrivalTime24,
@@ -260,7 +397,74 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
     );
   }, [sourceMasjids, searchTerm]);
 
-  // Clicking ANY Masjid pin updates BOTH the floating Highway card AND the bottom featured card!
+  // Existing prayer-time Masjids lookup for preserving prayer badges & 50m duplicate merging
+  const existingDbEnriched = useMemo(() => {
+    const pool = allDbMasjids && allDbMasjids.length > 0 ? allDbMasjids : masjids;
+    return pool.filter((m) => m.source !== 'osm');
+  }, [allDbMasjids, masjids]);
+
+  const enrichedDbById = useMemo(() => {
+    const map = new Map<string, EnrichedMasjid>();
+    for (const m of existingDbEnriched) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [existingDbEnriched]);
+
+  // Merged, deduplicated (<= 50m), nearest-first Nearby Masjids (includes EVERY OSM Masjid even without prayer timings!)
+  // Respects 0.5 km / 1 km if selected in City mode pills, otherwise uses the Nearby Radius dropdown (2 / 5 / 10 KM)
+  const effectiveNearbyRadiusKm =
+    mode === 'city' && (radiusKm === 0.5 || radiusKm === 1) ? radiusKm : finderRadiusKm;
+
+  const nearbyMasjidItems = useMemo<NearbyMasjidItem[]>(() => {
+    const merged = mergeNearbyMasjids(
+      userLocation.lat,
+      userLocation.lng,
+      effectiveNearbyRadiusKm,
+      existingDbEnriched,
+      osmMasjids
+    );
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return merged;
+    return merged.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.address.toLowerCase().includes(q)
+    );
+  }, [userLocation.lat, userLocation.lng, effectiveNearbyRadiusKm, existingDbEnriched, osmMasjids, searchTerm]);
+
+  const handleViewNearbyOnMap = (item: NearbyMasjidItem) => {
+    setSelectedNearbyId(item.id);
+    if (item.matchedRecord) {
+      setPinnedMasjidId(item.id);
+    } else {
+      setPinnedMasjidId(null);
+    }
+    setFollowUser(false);
+
+    if (viewType !== 'map') {
+      pendingOpenPopupIdRef.current = item.id;
+      setViewType('map');
+      return;
+    }
+
+    const map = mapRef.current;
+    if (map) {
+      map.setView([item.lat, item.lng], Math.max(map.getZoom(), 17), { animate: true });
+      const marker = markersByIdRef.current.get(item.id);
+      if (marker) {
+        marker.openPopup();
+      } else {
+        pendingOpenPopupIdRef.current = item.id;
+      }
+    }
+
+    if (window.innerWidth < 1024 && mapWrapperRef.current) {
+      mapWrapperRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  // Bottom featured card reflects clicked Masjid
   const featuredMasjid = useMemo(() => {
     if (pinnedMasjidId) {
       const found = filteredMasjids.find((m) => m.id === pinnedMasjidId);
@@ -272,19 +476,6 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
     }
     return filteredMasjids[0] ?? null;
   }, [filteredMasjids, pinnedMasjidId, mode, isMyRouteActive, nextHighwayMasjid]);
-
-  // Active card shown in the floating Highway banner — ALWAYS reflects clicked/selected Masjid!
-  const activeHighwayCardMasjid = useMemo(() => {
-    if (mode !== 'highway') return null;
-    if (pinnedMasjidId) {
-      const clicked = filteredMasjids.find((m) => m.id === pinnedMasjidId);
-      if (clicked) return clicked;
-    }
-    if (isMyRouteActive) {
-      return filteredMasjids[0] ?? null;
-    }
-    return nextHighwayMasjid ?? filteredMasjids[0] ?? null;
-  }, [mode, pinnedMasjidId, filteredMasjids, isMyRouteActive, nextHighwayMasjid]);
 
   const handleFindMyRoute = async (overrideTo?: string) => {
     const destination = (overrideTo ?? routeToInput).trim();
@@ -345,8 +536,6 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
   useEffect(() => {
     const target = pinnedMasjidId
       ? filteredMasjids.find((m) => m.id === pinnedMasjidId) ?? null
-      : mode === 'highway'
-      ? activeHighwayCardMasjid
       : null;
 
     if (!target) {
@@ -393,8 +582,6 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
     };
   }, [
     pinnedMasjidId,
-    activeHighwayCardMasjid?.id,
-    mode,
     isMyRouteActive,
     activeCorridor,
     userLocation.lat,
@@ -581,80 +768,226 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
     }
   }, [userLocation, mode, radiusKm, followUser, isMyRouteActive, selectedMasjidPath]);
 
-  // Render interactive Masjid markers showing prayer time according to current/arrival time
+  // Render interactive Masjid markers:
+  // - In My Route corridor mode: preserve corridor prayer-time markers
+  // - In Nearby Map mode: render EVERY nearby Masjid (existing prayer-time markers merged <= 50m + dedicated 🕌 OSM markers) with clean Information Popups
   useEffect(() => {
     const layer = masjidLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
+    markersByIdRef.current.clear();
 
-    const activeSelectedId = featuredMasjid?.id ?? pinnedMasjidId;
+    if (isMyRouteActive) {
+      const activeSelectedId = featuredMasjid?.id ?? pinnedMasjidId;
+      filteredMasjids.forEach((m) => {
+        const isSelected = m.id === activeSelectedId;
+        const hasRealTiming = Boolean(!m.isEstimatedTiming && (m.selectedTiming.jamaat || m.selectedTiming.azaan));
+        let icon: L.DivIcon;
 
-    filteredMasjids.forEach((m) => {
-      const isSelected = m.id === activeSelectedId;
-      const statusClass =
-        m.jamaatStatus.code === 'happening_now'
-          ? 'status-now'
-          : m.jamaatStatus.code === 'starting_soon'
-          ? 'status-soon'
-          : m.jamaatStatus.code === 'upcoming'
-          ? 'status-upcoming'
-          : 'status-passed';
+        if (hasRealTiming) {
+          const statusClass =
+            m.jamaatStatus.code === 'happening_now'
+              ? 'status-now'
+              : m.jamaatStatus.code === 'starting_soon'
+              ? 'status-soon'
+              : m.jamaatStatus.code === 'upcoming'
+              ? 'status-upcoming'
+              : 'status-passed';
 
-      const pShort = formatPrayerLabel(m.displayPrayer ?? activePrayer);
-      const badgeLabel = m.selectedTiming.jamaat
-        ? `${pShort} ${formatTime12h(m.selectedTiming.jamaat)}`
-        : formatDistanceKm(m.distanceKm);
+          const pShort = formatPrayerLabel(m.displayPrayer ?? activePrayer);
+          const actualTime = m.selectedTiming.jamaat || m.selectedTiming.azaan;
+          const badgeLabel = actualTime
+            ? `${pShort} ${formatTime12h(actualTime)}`
+            : formatDistanceKm(m.distanceKm);
 
-      const icon = L.divIcon({
-        className: '',
-        iconSize: [124, 38],
-        iconAnchor: [62, 38],
-        html: `
-          <div class="nr-masjid-pin-wrap ${statusClass} ${isSelected ? 'is-selected' : ''}" dir="ltr" title="${escapeHtml(
-            m.name
-          )} — ${escapeHtml(badgeLabel)}">
-            <div class="nr-masjid-pin-badge">
-              <span>${escapeHtml(badgeLabel)}</span>
+          icon = L.divIcon({
+            className: '',
+            iconSize: [132, 38],
+            iconAnchor: [66, 38],
+            html: `
+              <div class="nr-masjid-pin-wrap ${statusClass} ${isSelected ? 'is-selected' : ''}" dir="ltr" title="${escapeHtml(
+                m.name
+              )} — ${escapeHtml(badgeLabel)}">
+                <div class="nr-masjid-pin-badge">
+                  <span aria-hidden="true">🕌</span>
+                  <span>${escapeHtml(badgeLabel)}</span>
+                </div>
+                <div class="nr-masjid-pin-tip"></div>
+              </div>
+            `,
+          });
+        } else {
+          // Corridor Masjid without prayer timings: clean mosque icon only (no fake/approximate times)
+          icon = L.divIcon({
+            className: '',
+            iconSize: [36, 42],
+            iconAnchor: [18, 42],
+            popupAnchor: [0, -38],
+            html: `
+              <div class="nr-osm-masjid-pin ${isSelected ? 'is-selected' : ''}" dir="ltr" title="${escapeHtml(
+                m.name
+              )} (${escapeHtml(formatDistanceKm(m.distanceKm))})">
+                <div class="nr-osm-masjid-circle" aria-label="${escapeHtml(m.name)}">🕌</div>
+                <div class="nr-osm-masjid-tip"></div>
+              </div>
+            `,
+          });
+        }
+
+        const marker = L.marker([m.lat, m.lng], {
+          icon,
+          zIndexOffset: isSelected ? 950 : hasRealTiming ? 700 : 580,
+        });
+
+        const popupItem: NearbyMasjidItem = {
+          id: m.id,
+          name: m.name || 'Local Masjid',
+          lat: m.lat,
+          lng: m.lng,
+          distanceKm: m.distanceKm,
+          distanceLabel: formatDistanceKm(m.distanceKm),
+          address: (m.address || [m.area, m.city].filter(Boolean).join(', ')).trim(),
+          hasActualTimings: hasRealTiming,
+          actualTimings: hasRealTiming
+            ? {
+                Fajr: m.timings.Fajr?.jamaat || m.timings.Fajr?.azaan || undefined,
+                Dhuhr: m.timings.Zohar?.jamaat || m.timings.Zohar?.azaan || undefined,
+                Asr: m.timings.Asr?.jamaat || m.timings.Asr?.azaan || undefined,
+                Maghrib: m.timings.Maghrib?.jamaat || m.timings.Maghrib?.azaan || undefined,
+                Isha: m.timings.Isha?.jamaat || m.timings.Isha?.azaan || undefined,
+              }
+            : null,
+          mergedWithPrayerMarker: false,
+          source: m.source === 'osm' ? 'osm' : 'database',
+        };
+        marker.bindPopup(buildNearbyMasjidPopupHtml(popupItem), {
+          maxWidth: 280,
+          minWidth: 235,
+          className: 'nr-masjid-popup',
+          autoPanPadding: [24, 24],
+        });
+
+        marker.on('click', () => {
+          setPinnedMasjidId(m.id);
+          setFollowUser(false);
+          mapRef.current?.panTo([m.lat, m.lng], { animate: true, duration: 0.35 });
+        });
+
+        marker.addTo(layer);
+        markersByIdRef.current.set(m.id, marker);
+      });
+      return;
+    }
+
+    const activeSelectedId = selectedNearbyId ?? pinnedMasjidId;
+
+    nearbyMasjidItems.forEach((item) => {
+      const isSelected = item.id === activeSelectedId;
+      const enrichedDb = enrichedDbById.get(item.id);
+      let icon: L.DivIcon;
+
+      if (item.hasActualTimings && enrichedDb) {
+        // Existing prayer-time marker (including merged <= 50m OSM matches) — preserves status colors + mosque icon
+        const statusClass =
+          enrichedDb.jamaatStatus.code === 'happening_now'
+            ? 'status-now'
+            : enrichedDb.jamaatStatus.code === 'starting_soon'
+            ? 'status-soon'
+            : enrichedDb.jamaatStatus.code === 'upcoming'
+            ? 'status-upcoming'
+            : 'status-passed';
+
+        const pShort = formatPrayerLabel(enrichedDb.displayPrayer ?? activePrayer);
+        const rawSlot = enrichedDb.timings[enrichedDb.displayPrayer ?? activePrayer];
+        const actualTime = rawSlot?.jamaat || rawSlot?.azaan;
+        const badgeLabel = actualTime
+          ? `${pShort} ${formatTime12h(actualTime)}`
+          : item.distanceLabel;
+
+        icon = L.divIcon({
+          className: '',
+          iconSize: [134, 38],
+          iconAnchor: [67, 38],
+          html: `
+            <div class="nr-masjid-pin-wrap ${statusClass} ${isSelected ? 'is-selected' : ''}" dir="ltr" title="${escapeHtml(
+              item.name
+            )} — ${escapeHtml(badgeLabel)}">
+              <div class="nr-masjid-pin-badge">
+                <span aria-hidden="true">🕌</span>
+                <span>${escapeHtml(badgeLabel)}</span>
+              </div>
+              <div class="nr-masjid-pin-tip"></div>
             </div>
-            <div class="nr-masjid-pin-tip"></div>
-          </div>
-        `,
+          `,
+        });
+      } else {
+        // Dedicated 🕌 mosque icon marker for nearby Masjids without verified prayer timings
+        icon = L.divIcon({
+          className: '',
+          iconSize: [36, 42],
+          iconAnchor: [18, 42],
+          popupAnchor: [0, -38],
+          html: `
+            <div class="nr-osm-masjid-pin ${isSelected ? 'is-selected' : ''}" dir="ltr" title="${escapeHtml(
+              item.name
+            )} (${escapeHtml(item.distanceLabel)})">
+              <div class="nr-osm-masjid-circle" aria-label="${escapeHtml(item.name)}">🕌</div>
+              <div class="nr-osm-masjid-tip"></div>
+            </div>
+          `,
+        });
+      }
+
+      const marker = L.marker([item.lat, item.lng], {
+        icon,
+        zIndexOffset: isSelected ? 960 : item.hasActualTimings ? 720 : 580,
       });
 
-      const marker = L.marker([m.lat, m.lng], {
-        icon,
-        zIndexOffset: isSelected ? 950 : 600,
+      marker.bindPopup(buildNearbyMasjidPopupHtml(item), {
+        maxWidth: 280,
+        minWidth: 235,
+        className: 'nr-masjid-popup',
+        autoPanPadding: [24, 24],
       });
 
       marker.on('click', () => {
-        setPinnedMasjidId(m.id);
+        setSelectedNearbyId(item.id);
+        if (item.matchedRecord) {
+          setPinnedMasjidId(item.id);
+        } else {
+          setPinnedMasjidId(null);
+        }
         setFollowUser(false);
-        mapRef.current?.panTo([m.lat, m.lng], { animate: true, duration: 0.35 });
       });
 
       marker.addTo(layer);
+      markersByIdRef.current.set(item.id, marker);
     });
-  }, [filteredMasjids, pinnedMasjidId, featuredMasjid?.id, activePrayer]);
 
-  const displayedRouteOriginLat =
-    isMyRouteActive && activeCorridor ? activeCorridor.from.lat : userLocation.lat;
-  const displayedRouteOriginLng =
-    isMyRouteActive && activeCorridor ? activeCorridor.from.lng : userLocation.lng;
-
-  const isPinnedInHighway = Boolean(
-    pinnedMasjidId && activeHighwayCardMasjid && activeHighwayCardMasjid.id === pinnedMasjidId
-  );
-
-  const activeCardDistanceKm =
-    activeHighwayCardMasjid && selectedMasjidPath?.masjidId === activeHighwayCardMasjid.id
-      ? selectedMasjidPath.distanceKm
-      : activeHighwayCardMasjid?.distanceKm ?? 0;
-
-  const activeCardDriveMin =
-    activeHighwayCardMasjid && selectedMasjidPath?.masjidId === activeHighwayCardMasjid.id
-      ? selectedMasjidPath.durationMin
-      : activeHighwayCardMasjid?.driveEtaMin ??
-        estimateDriveMinutes(activeCardDistanceKm, mode);
+    // If user clicked "View on Map" while switching from List view or before markers rendered, open popup now
+    if (pendingOpenPopupIdRef.current) {
+      const targetId = pendingOpenPopupIdRef.current;
+      const targetItem = nearbyMasjidItems.find((x) => x.id === targetId);
+      const targetMarker = markersByIdRef.current.get(targetId);
+      if (targetItem && targetMarker && mapRef.current) {
+        pendingOpenPopupIdRef.current = null;
+        mapRef.current.setView([targetItem.lat, targetItem.lng], Math.max(mapRef.current.getZoom(), 17), {
+          animate: true,
+        });
+        targetMarker.openPopup();
+      }
+    }
+  }, [
+    isMyRouteActive,
+    filteredMasjids,
+    nearbyMasjidItems,
+    enrichedDbById,
+    pinnedMasjidId,
+    selectedNearbyId,
+    featuredMasjid?.id,
+    activePrayer,
+    viewType,
+  ]);
 
   return (
     <div className="relative flex min-h-[calc(100dvh-64px)] lg:h-[calc(100dvh-64px)] w-full flex-col lg:overflow-hidden bg-white dark:bg-[#081712]">
@@ -668,6 +1001,17 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
                 : 'Nearby Masjids'}
             </h1>
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {onOpenLocationPicker && (
+                <button
+                  type="button"
+                  onClick={onOpenLocationPicker}
+                  title="Select location manually"
+                  className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#C8D3CD] dark:border-emerald-800 bg-[#F6F2E9] dark:bg-[#132922] px-2.5 py-1 text-[11px] font-bold text-[#141A17] dark:text-slate-200 hover:bg-[#ECE5D5] cursor-pointer"
+                >
+                  <MapPin className="h-3 w-3 text-[#063B2C] dark:text-emerald-400" />
+                  <span className="max-w-[120px] truncate">{userLocation.locality}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onRequestRealGps}
@@ -702,7 +1046,7 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
                   }`}
                 >
                   <List className="h-3.5 w-3.5 shrink-0" />
-                  <span>List ({filteredMasjids.length})</span>
+                  <span>List ({isMyRouteActive ? filteredMasjids.length : nearbyMasjidItems.length})</span>
                 </button>
               </div>
             </div>
@@ -986,289 +1330,210 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
         </div>
       </div>
 
-      {/* Main Content Area: Map + Waves Bottom Card OR List */}
+      {/* Main Content Area: Responsive Map + Synchronized Nearby Masjid List (side-by-side on desktop, stacked on mobile) OR Full List */}
       {viewType === 'map' ? (
-        <div className="flex flex-1 flex-col lg:overflow-hidden pb-24 lg:pb-0">
-          <div className="relative h-[44dvh] min-h-[260px] max-h-[380px] shrink-0 lg:shrink lg:h-auto lg:max-h-none lg:flex-1 overflow-hidden">
-            <div ref={mapContainerRef} className="h-full w-full" aria-label="Live Masjid Map" />
+        <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden pb-24 lg:pb-0">
+          {/* Left / Top: Leaflet Map + Optional Verified Masjid Featured Card */}
+          <div className="flex flex-1 flex-col lg:overflow-hidden">
+            <div
+              ref={mapWrapperRef}
+              className="relative h-[46dvh] min-h-[290px] max-h-[420px] shrink-0 lg:shrink lg:h-auto lg:max-h-none lg:flex-1 overflow-hidden"
+            >
+              <div ref={mapContainerRef} className="h-full w-full" aria-label="Live Masjid Map" />
 
-            {/* Highway / My Route Floating Card — Dynamically Updates Whenever Any Masjid Pin Is Selected! */}
-            {mode === 'highway' && activeHighwayCardMasjid && (
-              <div className="pointer-events-auto absolute left-3 top-3 z-[480] w-[calc(100%-4.5rem)] max-w-md rounded-2xl border border-[#C8D3CD] dark:border-emerald-800 bg-white/95 dark:bg-[#0C1F19]/95 p-3.5 shadow-xl backdrop-blur-md">
-                <div className="flex items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onOpenDetails(activeHighwayCardMasjid)}
-                    className="min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    <p className="text-[11px] font-bold text-[#9A6B16] dark:text-[#F3C46B]">
-                      {isPinnedInHighway
-                        ? isMyRouteActive
-                          ? 'Selected Masjid on Your Route'
-                          : 'Selected Highway Masjid'
-                        : isMyRouteActive
-                        ? 'Next Masjid on Your Route'
-                        : 'Upcoming Highway Masjid Ahead'}
-                    </p>
-                    <h3 className="truncate font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
-                      {activeHighwayCardMasjid.name}
-                    </h3>
-                    <p
-                      className="mt-0.5 text-xs text-[#55635C] dark:text-slate-300"
-                      dir="ltr"
-                    >
-                      <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-white">
-                        {formatDistanceKm(activeCardDistanceKm)}
-                      </span>{' '}
-                      &bull; {formatDurationHrMin(activeCardDriveMin)} drive
-                      {activeHighwayCardMasjid.area ? ` • ${activeHighwayCardMasjid.area}` : ''}
-                    </p>
-                    {isMyRouteActive && typeof activeHighwayCardMasjid.routeEtaMin === 'number' && (
-                      <p
-                        className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#063B2C] dark:text-emerald-300"
-                        dir="ltr"
-                      >
-                        <Clock className="h-3 w-3 shrink-0" />
-                        <span>
-                          Est. Arrival:{' '}
-                          {formatTime12h(
-                            minutesToTime24(
-                              timeToMinutes(currentTime) + activeHighwayCardMasjid.routeEtaMin
-                            )
-                          )}
-                        </span>
-                      </p>
-                    )}
-                    {activeHighwayCardMasjid.contactPhone && (
-                      <p
-                        className="mt-0.5 flex items-center gap-1 text-[11px] text-[#55635C]"
-                        dir="ltr"
-                      >
-                        <Phone className="h-3 w-3 shrink-0" />{' '}
-                        <span>{activeHighwayCardMasjid.contactPhone}</span>
-                      </p>
-                    )}
-                  </button>
-                  <div className="text-right shrink-0">
-                    <p className="text-[10px] font-semibold text-[#55635C] dark:text-slate-400">
-                      {formatPrayerLabel(activeHighwayCardMasjid.displayPrayer ?? activePrayer)}{' '}
-                      {activeHighwayCardMasjid.isEstimatedTiming ? '(Est.)' : 'Jamaat'}
-                    </p>
-                    <p
-                      className="font-mono-tabular text-sm font-bold text-[#063B2C] dark:text-emerald-300"
-                      dir="ltr"
-                    >
-                      {activeHighwayCardMasjid.selectedTiming.jamaat
-                        ? formatTime12h(activeHighwayCardMasjid.selectedTiming.jamaat)
-                        : 'N/A'}
-                    </p>
-                    <a
-                      href={`https://www.google.com/maps/dir/?api=1&origin=${displayedRouteOriginLat},${displayedRouteOriginLng}&destination=${activeHighwayCardMasjid.lat},${activeHighwayCardMasjid.lng}&travelmode=driving`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1 inline-flex items-center gap-1 rounded-lg bg-[#063B2C] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#042C21]"
-                    >
-                      <Navigation className="h-3 w-3" /> Go
-                    </a>
-                  </div>
+              {/* Subtle map loading overlay while Overpass API searches nearby Masjids */}
+              {!isMyRouteActive && osmLoading && (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute left-3 top-3 z-[490] inline-flex items-center gap-2 rounded-full border border-[#C8D3CD] bg-white/95 dark:bg-[#0C1F19]/95 px-3.5 py-1.5 text-xs font-semibold text-[#063B2C] dark:text-emerald-300 shadow-lg backdrop-blur-sm"
+                >
+                  <span className="h-3 w-3 rounded-full border-2 border-[#063B2C] dark:border-emerald-300 border-t-transparent animate-spin" />
+                  <span>Finding nearby Masjids...</span>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Map Right Controls */}
-            <div className="absolute right-3 top-24 z-[470] flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (isMyRouteActive && corridorLineRef.current) {
-                    mapRef.current?.fitBounds(corridorLineRef.current.getBounds(), {
-                      padding: [48, 48],
-                    });
-                    return;
-                  }
-                  setFollowUser(true);
-                  mapRef.current?.setView(
-                    [userLocation.lat, userLocation.lng],
-                    mode === 'highway' ? 12 : 14,
-                    { animate: true }
-                  );
-                }}
-                aria-label="Recenter map"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-[#C8D3CD] bg-white/95 text-[#063B2C] shadow-md hover:bg-[#F6F2E9] cursor-pointer"
-              >
-                <Crosshair className="h-4.5 w-4.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onRequestRealGps}
-                aria-label="Use live GPS"
-                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-md cursor-pointer ${
-                  userLocation.source === 'gps'
-                    ? 'border-[#063B2C] bg-[#063B2C] text-white'
-                    : 'border-[#C8D3CD] bg-white/95 text-[#063B2C]'
-                }`}
-              >
-                <LocateFixed className="h-4.5 w-4.5" />
-              </button>
+              {/* Map Right Controls */}
+              <div className="absolute right-3 top-24 z-[470] flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isMyRouteActive && corridorLineRef.current) {
+                      mapRef.current?.fitBounds(corridorLineRef.current.getBounds(), {
+                        padding: [48, 48],
+                      });
+                      return;
+                    }
+                    setFollowUser(true);
+                    mapRef.current?.setView(
+                      [userLocation.lat, userLocation.lng],
+                      mode === 'highway' ? 12 : 14,
+                      { animate: true }
+                    );
+                  }}
+                  aria-label="Recenter map"
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-[#C8D3CD] bg-white/95 text-[#063B2C] shadow-md hover:bg-[#F6F2E9] cursor-pointer"
+                >
+                  <Crosshair className="h-4.5 w-4.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onRequestRealGps}
+                  aria-label="Use live GPS"
+                  className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-md cursor-pointer ${
+                    userLocation.source === 'gps'
+                      ? 'border-[#063B2C] bg-[#063B2C] text-white'
+                      : 'border-[#C8D3CD] bg-white/95 text-[#063B2C]'
+                  }`}
+                >
+                  <LocateFixed className="h-4.5 w-4.5" />
+                </button>
+              </div>
+
+              {gpsStatusMessage && (
+                <div className="pointer-events-none absolute right-14 top-36 z-[470] max-w-[240px] rounded-xl bg-[#063B2C] px-3 py-2 text-xs font-medium text-white shadow-lg">
+                  {gpsStatusMessage}
+                </div>
+              )}
+
+              {showSimulator && (
+                <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[480] flex justify-center lg:justify-start">
+                  <DrivingSimulatorBar
+                    progress={routeProgress}
+                    isPlaying={isSimulating}
+                    userLocation={userLocation}
+                    onTogglePlay={onTogglePlay}
+                    onStepForward={onStepForward}
+                    onReset={onResetRoute}
+                    onSeek={onSeekRoute}
+                  />
+                </div>
+              )}
             </div>
 
-            {gpsStatusMessage && (
-              <div className="pointer-events-none absolute right-14 top-36 z-[470] max-w-[240px] rounded-xl bg-[#063B2C] px-3 py-2 text-xs font-medium text-white shadow-lg">
-                {gpsStatusMessage}
-              </div>
-            )}
+            {/* Existing Bottom Featured Masjid Card (shown for My Route or verified prayer-time Masjid selection) */}
+            {featuredMasjid && (isMyRouteActive || featuredMasjid.source !== 'osm') && (
+              <div className="screen-pattern-waves shrink-0 border-t border-[#DCE4DF] dark:border-emerald-900/60 px-4 py-3">
+                <div className="mx-auto max-w-xl">
+                  <div className="rounded-[18px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 p-3.5 shadow-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h2 className="truncate font-display-serif text-sm sm:text-base font-bold text-[#141A17] dark:text-white">
+                          🕌 {featuredMasjid.name}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[#55635C] dark:text-slate-300" dir="ltr">
+                          <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-white">
+                            {formatDistanceKm(
+                              selectedMasjidPath?.masjidId === featuredMasjid.id
+                                ? selectedMasjidPath.distanceKm
+                                : featuredMasjid.distanceKm
+                            )}
+                          </span>{' '}
+                          &bull;{' '}
+                          {isMyRouteActive
+                            ? `${formatDurationHrMin(
+                                selectedMasjidPath?.masjidId === featuredMasjid.id
+                                  ? selectedMasjidPath.durationMin
+                                  : featuredMasjid.driveEtaMin
+                              )} drive`
+                            : `${featuredMasjid.walkEtaMin} min walk`}
+                          {!featuredMasjid.isEstimatedTiming && featuredMasjid.selectedTiming.jamaat && (
+                            <>
+                              {' '}
+                              &bull; {formatPrayerLabel(featuredMasjid.displayPrayer ?? activePrayer)}{' '}
+                              Jamaat{' '}
+                              <span className="font-mono-tabular font-bold text-[#063B2C] dark:text-emerald-300">
+                                {formatTime12h(featuredMasjid.selectedTiming.jamaat)}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      {featuredMasjid.isVerified && (
+                        <span className="shrink-0 rounded-full bg-[#86EFAC] px-2.5 py-0.5 text-[10px] font-bold text-[#063B2C]">
+                          Verified
+                        </span>
+                      )}
+                    </div>
 
-            {showSimulator && (
-              <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[480] flex justify-center lg:justify-start">
-                <DrivingSimulatorBar
-                  progress={routeProgress}
-                  isPlaying={isSimulating}
-                  userLocation={userLocation}
-                  onTogglePlay={onTogglePlay}
-                  onStepForward={onStepForward}
-                  onReset={onResetRoute}
-                  onSeek={onSeekRoute}
-                />
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      <a
+                        href={buildGoogleMapsDirectionsUrl(featuredMasjid.lat, featuredMasjid.lng)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#063B2C] px-3 text-xs font-semibold text-white hover:bg-[#042C21]"
+                      >
+                        <Navigation className="h-3.5 w-3.5" />
+                        <span>Get Directions</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetails(featuredMasjid)}
+                        className="min-h-[40px] rounded-xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#0C1F19] px-3 text-xs font-semibold text-[#063B2C] dark:text-emerald-300 hover:bg-[#F6F2E9] cursor-pointer"
+                      >
+                        View Masjid
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
 
-          {/* Bottom Featured Masjid Card (Always synced with clicked Masjid pin + route info) */}
-          {featuredMasjid && (
-            <div className="screen-pattern-waves shrink-0 border-t border-[#DCE4DF] dark:border-emerald-900/60 px-4 py-3.5">
-              <div className="mx-auto max-w-xl space-y-3">
-                <div className="rounded-[20px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 p-4 shadow-xs">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="truncate font-display-serif text-base font-bold text-[#141A17] dark:text-white">
-                        {featuredMasjid.name}
-                      </h2>
-                      <p className="mt-1 text-xs text-[#55635C] dark:text-slate-300" dir="ltr">
-                        <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-white">
-                          {formatDistanceKm(
-                            selectedMasjidPath?.masjidId === featuredMasjid.id
-                              ? selectedMasjidPath.distanceKm
-                              : featuredMasjid.distanceKm
-                          )}
-                        </span>{' '}
-                        &bull;{' '}
-                        {isMyRouteActive
-                          ? `${formatDurationHrMin(
-                              selectedMasjidPath?.masjidId === featuredMasjid.id
-                                ? selectedMasjidPath.durationMin
-                                : featuredMasjid.driveEtaMin
-                            )} drive`
-                          : `${featuredMasjid.walkEtaMin} min walk`}{' '}
-                        &bull; {formatPrayerLabel(featuredMasjid.displayPrayer ?? activePrayer)}{' '}
-                        {featuredMasjid.isEstimatedTiming ? '(Est.)' : 'Jamaat'}{' '}
-                        <span className="font-mono-tabular font-bold text-[#063B2C] dark:text-emerald-300">
-                          {featuredMasjid.selectedTiming.jamaat
-                            ? formatTime12h(featuredMasjid.selectedTiming.jamaat)
-                            : 'N/A'}
-                        </span>
-                      </p>
-                    </div>
-                    {featuredMasjid.isVerified ? (
-                      <span className="shrink-0 rounded-full bg-[#86EFAC] px-3 py-0.5 text-[11px] font-bold text-[#063B2C]">
-                        Verified
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded-full bg-[#F6F2E9] dark:bg-[#132922] px-2.5 py-0.5 text-[10px] font-semibold text-[#55635C] dark:text-slate-300">
-                        OSM
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-                    <a
-                      href={`https://www.google.com/maps/dir/?api=1&origin=${displayedRouteOriginLat},${displayedRouteOriginLng}&destination=${featuredMasjid.lat},${featuredMasjid.lng}&travelmode=driving`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl bg-[#063B2C] px-3 text-xs font-semibold text-white hover:bg-[#042C21]"
-                    >
-                      <Navigation className="h-3.5 w-3.5" />
-                      <span>Start Navigation</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => onOpenDetails(featuredMasjid)}
-                      className="min-h-[44px] rounded-2xl border border-[#C8D3CD] dark:border-emerald-900 bg-white dark:bg-[#0C1F19] px-3 text-xs font-semibold text-[#063B2C] dark:text-emerald-300 hover:bg-[#F6F2E9] cursor-pointer"
-                    >
-                      View Masjid
-                    </button>
-                  </div>
-                </div>
-
-                {/* Mobile Scrollable Nearby Masjids List right below the featured card */}
-                {filteredMasjids.length > 1 && (
-                  <div className="space-y-2 pt-1 lg:hidden">
-                    <div className="flex items-center justify-between px-0.5">
-                      <p className="text-xs font-bold text-[#55635C] dark:text-slate-300">
-                        {isMyRouteActive ? 'More Masjids on Your Route' : 'More Nearby Masjids'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setViewType('list')}
-                        className="text-xs font-semibold text-[#063B2C] dark:text-emerald-300 underline underline-offset-2 cursor-pointer"
-                      >
-                        View all ({filteredMasjids.length})
-                      </button>
-                    </div>
-                    <div className="space-y-2">
-                      {filteredMasjids
-                        .filter((m) => m.id !== featuredMasjid.id)
-                        .slice(0, 6)
-                        .map((m) => (
-                          <div
-                            key={m.id}
-                            className="flex items-center justify-between gap-3 rounded-2xl border border-[#DCE4DF] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 px-3.5 py-2.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPinnedMasjidId(m.id);
-                                setFollowUser(false);
-                                mapRef.current?.panTo([m.lat, m.lng], { animate: true, duration: 0.4 });
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
-                              }}
-                              className="min-w-0 flex-1 text-left cursor-pointer"
-                            >
-                              <p className="truncate font-display-serif text-sm font-bold text-[#141A17] dark:text-white">
-                                {m.name}
-                              </p>
-                              <p className="mt-0.5 text-[11px] text-[#55635C] dark:text-slate-400" dir="ltr">
-                                <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-slate-200">
-                                  {formatDistanceKm(m.distanceKm)}
-                                </span>{' '}
-                                &bull; {isMyRouteActive ? `${formatDurationHrMin(m.driveEtaMin)} drive` : `${m.walkEtaMin} min walk`}
-                              </p>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onOpenDetails(m)}
-                              className="shrink-0 text-right cursor-pointer"
-                            >
-                              <p className="text-[10px] font-medium text-[#55635C] dark:text-slate-400">
-                                {formatPrayerLabel(m.displayPrayer ?? activePrayer)}
-                              </p>
-                              <p className="font-mono-tabular text-xs font-bold text-[#063B2C] dark:text-emerald-300" dir="ltr">
-                                {m.selectedTiming.jamaat ? formatTime12h(m.selectedTiming.jamaat) : 'N/A'}
-                              </p>
-                            </button>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+          {/* Right (Desktop) / Below Map (Mobile): Synchronized Nearby Masjid List */}
+          {!isMyRouteActive && (
+            <NearbyMasjidListPanel
+              items={nearbyMasjidItems}
+              selectedId={selectedNearbyId ?? pinnedMasjidId}
+              radiusKm={finderRadiusKm}
+              onChangeRadius={handleChangeFinderRadius}
+              loading={osmLoading}
+              errorMessage={osmError}
+              onRetry={() => setOsmRetryTick((n) => n + 1)}
+              gpsUnavailable={gpsUnavailable}
+              locationLabel={`${userLocation.locality}${userLocation.city ? `, ${userLocation.city}` : ''}`}
+              locationSource={userLocation.source}
+              onRequestRealGps={onRequestRealGps}
+              onOpenLocationPicker={onOpenLocationPicker}
+              onViewOnMap={handleViewNearbyOnMap}
+              onOpenMasjidDetails={(item) => {
+                const enriched = enrichedDbById.get(item.id);
+                if (enriched) {
+                  onOpenDetails(enriched);
+                }
+              }}
+            />
           )}
         </div>
       ) : (
-        /* Route List View */
+        /* Full List View (My Route Corridor OR Nearby Masjid Finder List) */
         <div className="screen-pattern-waves flex-1 lg:overflow-y-auto p-4 pb-28 lg:pb-12">
           <div className="mx-auto max-w-3xl space-y-3">
-            {filteredMasjids.length === 0 ? (
+            {!isMyRouteActive ? (
+              <div className="overflow-hidden rounded-[22px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white dark:bg-[#0C1F19] shadow-xs">
+                <NearbyMasjidListPanel
+                  items={nearbyMasjidItems}
+                  selectedId={selectedNearbyId ?? pinnedMasjidId}
+                  radiusKm={finderRadiusKm}
+                  onChangeRadius={handleChangeFinderRadius}
+                  loading={osmLoading}
+                  errorMessage={osmError}
+                  onRetry={() => setOsmRetryTick((n) => n + 1)}
+                  gpsUnavailable={gpsUnavailable}
+                  locationLabel={`${userLocation.locality}${userLocation.city ? `, ${userLocation.city}` : ''}`}
+                  locationSource={userLocation.source}
+                  onRequestRealGps={onRequestRealGps}
+                  onOpenLocationPicker={onOpenLocationPicker}
+                  onViewOnMap={handleViewNearbyOnMap}
+                  onOpenMasjidDetails={(item) => {
+                    const enriched = enrichedDbById.get(item.id);
+                    if (enriched) {
+                      onOpenDetails(enriched);
+                    }
+                  }}
+                  fullWidth
+                />
+              </div>
+            ) : filteredMasjids.length === 0 ? (
               <div className="rounded-[20px] border border-[#C8D3CD] dark:border-emerald-900/60 bg-white/95 dark:bg-[#0C1F19]/95 p-8 text-center">
                 <p className="font-display-serif text-base font-bold text-[#141A17] dark:text-white">
                   No Masjids found in this view
@@ -1280,7 +1545,7 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
             ) : (
               filteredMasjids.map((m, idx) => {
                 const etaArrival =
-                  isMyRouteActive && typeof m.routeEtaMin === 'number'
+                  typeof m.routeEtaMin === 'number'
                     ? formatTime12h(minutesToTime24(timeToMinutes(currentTime) + m.routeEtaMin))
                     : null;
                 return (
@@ -1302,13 +1567,11 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
                         className="min-w-0 flex-1 text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-2">
-                          {isMyRouteActive && (
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#063B2C] font-mono-tabular text-[10px] font-bold text-white">
-                              {idx + 1}
-                            </span>
-                          )}
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#063B2C] font-mono-tabular text-[10px] font-bold text-white">
+                            {idx + 1}
+                          </span>
                           <p className="truncate font-display-serif text-base font-bold text-[#141A17] dark:text-white">
-                            {m.name}
+                            🕌 {m.name}
                           </p>
                           {m.isVerified && (
                             <span className="shrink-0 rounded-full bg-[#86EFAC] px-2.5 py-0.5 text-[10px] font-bold text-[#063B2C]">
@@ -1320,26 +1583,23 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
                           <span className="font-mono-tabular font-semibold text-[#141A17] dark:text-slate-200">
                             {formatDistanceKm(m.distanceKm)}
                           </span>{' '}
-                          &bull;{' '}
-                          {isMyRouteActive
-                            ? `${formatDurationHrMin(m.driveEtaMin)} drive`
-                            : `${m.walkEtaMin} min walk`}{' '}
-                          &bull; {m.area}
+                          &bull; {formatDurationHrMin(m.driveEtaMin)} drive &bull; {m.area}
                           {etaArrival ? ` • Reach ~${etaArrival}` : ''}
                         </p>
                       </button>
-                      <div className="text-right shrink-0">
-                        <p className="text-[10px] text-[#55635C] dark:text-slate-400">
-                          {formatPrayerLabel(m.displayPrayer ?? activePrayer)}{' '}
-                          {m.isEstimatedTiming ? '(Est.)' : 'Jamaat'}
-                        </p>
-                        <p
-                          className="font-mono-tabular text-base font-bold text-[#063B2C] dark:text-emerald-300"
-                          dir="ltr"
-                        >
-                          {m.selectedTiming.jamaat ? formatTime12h(m.selectedTiming.jamaat) : 'N/A'}
-                        </p>
-                      </div>
+                      {!m.isEstimatedTiming && m.selectedTiming.jamaat && (
+                        <div className="text-right shrink-0">
+                          <p className="text-[10px] text-[#55635C] dark:text-slate-400">
+                            {formatPrayerLabel(m.displayPrayer ?? activePrayer)} Jamaat
+                          </p>
+                          <p
+                            className="font-mono-tabular text-base font-bold text-[#063B2C] dark:text-emerald-300"
+                            dir="ltr"
+                          >
+                            {formatTime12h(m.selectedTiming.jamaat)}
+                          </p>
+                        </div>
+                      )}
                     </div>
                     <div className="mt-3 grid grid-cols-3 gap-2">
                       <button
@@ -1352,16 +1612,16 @@ export const LiveMapScreen: React.FC<LiveMapScreenProps> = ({
                         className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-[#F6F2E9] dark:bg-[#132922] px-2.5 text-xs font-semibold text-[#063B2C] dark:text-emerald-300 cursor-pointer"
                       >
                         <Route className="h-3.5 w-3.5" />
-                        <span>Show Route</span>
+                        <span>View on Map</span>
                       </button>
                       <a
-                        href={`https://www.google.com/maps/dir/?api=1&origin=${displayedRouteOriginLat},${displayedRouteOriginLng}&destination=${m.lat},${m.lng}&travelmode=driving`}
+                        href={buildGoogleMapsDirectionsUrl(m.lat, m.lng)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-[#063B2C] px-2.5 text-xs font-semibold text-white hover:bg-[#042C21]"
                       >
                         <Navigation className="h-3.5 w-3.5" />
-                        <span>Navigate</span>
+                        <span>Get Directions</span>
                       </a>
                       <button
                         type="button"

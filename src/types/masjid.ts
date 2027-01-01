@@ -132,6 +132,7 @@ export interface MasjidMemberSummary {
   id: number;
   masjidId: number;
   userId: number;
+  displayName?: string;
   memberRole: MasjidMemberRole;
   maskedMobile: string;
   mobileNumber?: string; // Only provided to Super Admin
@@ -140,6 +141,20 @@ export interface MasjidMemberSummary {
   createdAt: string;
   removedAt?: string | null;
   removalReason?: string | null;
+}
+
+export interface MasjidAuditLogItem {
+  id: number;
+  actorUserId?: number | null;
+  actorIdentifier: string;
+  actorRole: string;
+  masjidId?: number | null;
+  action: string;
+  entityType: string;
+  entityId: string;
+  details: Record<string, unknown>;
+  ipAddress?: string;
+  createdAt: string;
 }
 
 export interface MasjidRecord {
@@ -168,6 +183,11 @@ export interface MasjidRecord {
   jumuahJamaat: string;
   ramadanSehri: string;
   ramadanIftar: string;
+  ramadanNotes?: string;
+  updatedToday?: boolean;
+  updatedTodayLabel?: string;
+  timingsUpdatedAt?: string | null;
+  timingsUpdatedByRole?: string;
   lat: number;
   lng: number;
   roadName: string;

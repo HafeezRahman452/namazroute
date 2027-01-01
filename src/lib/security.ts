@@ -16,7 +16,8 @@ export type MasjidPermissionKey =
   | 'janaza'
   | 'notices'
   | 'facilities'
-  | 'members_settings';
+  | 'members_settings'
+  | 'audit_logs';
 
 export const ROLE_DEFAULT_PERMISSIONS: Record<MasjidMemberRole, MasjidPermissionKey[]> = {
   committee_member: [
@@ -33,6 +34,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<MasjidMemberRole, MasjidPermission
     'notices',
     'facilities',
     'members_settings',
+    'audit_logs',
   ],
   imam: [
     'prayer_timings',
@@ -45,6 +47,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<MasjidMemberRole, MasjidPermission
     'janaza',
     'notices',
     'members_settings',
+    'audit_logs',
   ],
   muazzin: [
     'prayer_timings',
@@ -53,6 +56,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<MasjidMemberRole, MasjidPermission
     'janaza',
     'notices',
     'members_settings',
+    'audit_logs',
   ],
 };
 

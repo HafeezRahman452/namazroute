@@ -603,10 +603,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {m.name}
                     </p>
                     <p className="truncate text-[11px] text-[#55635C] dark:text-slate-400">{m.area}</p>
-                    <p className="mt-2 font-mono-tabular text-xs font-bold text-[#063B2C] dark:text-emerald-300">
-                      {mPrayerLabel} Jamaat:{' '}
-                      {m.selectedTiming.jamaat ? formatTime12h(m.selectedTiming.jamaat) : 'N/A'}
-                    </p>
+                    {m.selectedTiming.jamaat && (
+                      <p className="mt-2 font-mono-tabular text-xs font-bold text-[#063B2C] dark:text-emerald-300">
+                        {mPrayerLabel} Jamaat: {formatTime12h(m.selectedTiming.jamaat)}
+                      </p>
+                    )}
                   </button>
                 );
               })}
@@ -741,41 +742,45 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         </span>
                       </p>
 
-                      {/* Separate Azaan & Jamaat Timings in Warm Cream Box (using m.displayPrayer) */}
-                      <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-[#F6F2E9] dark:bg-[#132922] p-3">
-                        <div>
-                          <p className="text-[11px] text-[#55635C] dark:text-slate-400">
-                            {mPrayerLabel} {t.azaan}
-                          </p>
-                          <p className="font-mono-tabular text-sm font-semibold text-[#141A17] dark:text-white">
-                            {m.selectedTiming.azaan ? formatTime12h(m.selectedTiming.azaan) : 'N/A'}
-                          </p>
-                        </div>
-                        <div className="border-l border-[#E6DEC8] dark:border-emerald-900/70 pl-2.5">
-                          <p className="text-[11px] font-semibold text-[#063B2C] dark:text-emerald-400">
-                            {mPrayerLabel} {t.jamaat}
-                          </p>
-                          <p className="font-mono-tabular text-sm font-bold text-[#063B2C] dark:text-emerald-300">
-                            {m.selectedTiming.jamaat ? formatTime12h(m.selectedTiming.jamaat) : 'N/A'}
-                          </p>
-                        </div>
-                      </div>
+                      {/* Separate Azaan & Jamaat Timings — ONLY shown if actual Masjid timings exist */}
+                      {(m.selectedTiming.azaan || m.selectedTiming.jamaat) && (
+                        <>
+                          <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-[#F6F2E9] dark:bg-[#132922] p-3">
+                            <div>
+                              <p className="text-[11px] text-[#55635C] dark:text-slate-400">
+                                {mPrayerLabel} {t.azaan}
+                              </p>
+                              <p className="font-mono-tabular text-sm font-semibold text-[#141A17] dark:text-white">
+                                {m.selectedTiming.azaan ? formatTime12h(m.selectedTiming.azaan) : '—'}
+                              </p>
+                            </div>
+                            <div className="border-l border-[#E6DEC8] dark:border-emerald-900/70 pl-2.5">
+                              <p className="text-[11px] font-semibold text-[#063B2C] dark:text-emerald-400">
+                                {mPrayerLabel} {t.jamaat}
+                              </p>
+                              <p className="font-mono-tabular text-sm font-bold text-[#063B2C] dark:text-emerald-300">
+                                {m.selectedTiming.jamaat ? formatTime12h(m.selectedTiming.jamaat) : '—'}
+                              </p>
+                            </div>
+                          </div>
 
-                      <div
-                        className={`mt-2.5 flex items-center gap-1.5 text-xs font-semibold ${statusColorClass(
-                          m.jamaatStatus.code
-                        )}`}
-                      >
-                        {m.jamaatStatus.code === 'happening_now' ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        ) : m.jamaatStatus.code === 'starting_soon' ||
-                          m.jamaatStatus.code === 'upcoming' ? (
-                          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">{m.jamaatStatus.label}</span>
-                      </div>
+                          <div
+                            className={`mt-2.5 flex items-center gap-1.5 text-xs font-semibold ${statusColorClass(
+                              m.jamaatStatus.code
+                            )}`}
+                          >
+                            {m.jamaatStatus.code === 'happening_now' ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : m.jamaatStatus.code === 'starting_soon' ||
+                              m.jamaatStatus.code === 'upcoming' ? (
+                              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="truncate">{m.jamaatStatus.label}</span>
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 border-t border-[#E6EBE8] dark:border-emerald-900/50 px-4 py-3">
